@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const S = {config:null,dataset:null,datasets:[],datasetRoot:null,datasetIds:new Set(),scopeRevision:0,selectionRevision:0,preview:null,pixel:[0,0],result:null,maps:{},job:null,running:null,jobs:[],view:'spectrum',scale:'linear',loading:false,polling:false,online:null,initialized:false,nextReconnect:0,nextHealth:0,handled:new Set(),workerMode:'auto',refreshingHardware:false};
 const PARTITIONS = {balanced:'像素均分',vertical:'竖向条带',horizontal:'横向条带',grid:'二维网格'};
 const NAMES = {intensity:'积分强度',T_raw:'原始拟合温度 / K',T_valid:'数据有效温度 / K',T_joint:'联合温度 / K',T_uncertainty:'温度扫描谷宽 / K',T_joint_uncertainty:'联合温度谷宽 / K',T_inferred_mask:'空间推断像素',T_valid_mask:'有效温度像素',R2:'拟合 R²',NRMSE:'NRMSE',reliability:'可靠度',attention:'Attention 选中比例',cluster:'ZLP 聚类',membership:'聚类归属度',interface:'ZLP 界面分数',template_deviation:'模板偏离',fit_status:'拟合状态',T_joint_shift:'联合温度变化 / K'};
+Object.assign(NAMES,{T_repaired:'孤立异常点修复温度 / K',T_spatial_refined:'空间校正温度 / K',neighbor_loss:'邻域温度损失',spectrum_neighbor_loss:'邻域谱线损失',temperature_neighbor_z:'温度邻域 Z 分数',attention_peak_delta:'Attention 峰位偏移',signal_peak_delta:'信号峰位偏移',warning:'警告位掩码',bad_pixel:'异常像素',spectral_interface:'谱线界面',guard_start:'ZLP 保护区起点 / meV',guard_fraction:'保护区内 ZLP 占比',core_width:'ZLP 核心宽度 / meV',zlp_spatial_loss:'ZLP 空间损失',zlp_sharp_interface:'ZLP 突变界面'});
 const STATUS = {queued:'排队中',running:'计算中',completed:'已完成',completed_with_errors:'部分失败',failed:'失败',cancelled:'已停止',interrupted:'已中断'};
 const ACTIVE = ['queued','running'];
 const valid = x => x!==null && x!==undefined && Number.isFinite(Number(x));
@@ -43,7 +44,7 @@ async function api(url,body,timeoutMs){
   return requestJSON(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},timeoutMs??(body===undefined?15000:0));
 }
 async function action(fn){try{await fn();}catch(error){tell(error.message,true);}}
-function busy(loading){S.loading=loading;const unavailable=S.online!==true||!S.initialized;const oldBackend=S.config&&!S.config.partition_modes;const locked=unavailable||loading||!!S.running||oldBackend;for(const id of ['run-fit','preprocess'])$(id).disabled=locked||!S.dataset;for(const id of ['import-path','load-reference','file-upload','dataset-select'])$(id).disabled=unavailable||loading;$('cancel-job').disabled=unavailable;$('refresh-hardware').disabled=unavailable||S.refreshingHardware||oldBackend;$('recommended-workers').disabled=unavailable||oldBackend;}
+function busy(loading){S.loading=loading;const unavailable=S.online!==true||!S.initialized;const oldBackend=S.config&&!S.config.partition_modes;const locked=unavailable||loading||!!S.running||oldBackend;for(const id of ['run-fit','preprocess','tune-run'])$(id).disabled=locked||!S.dataset;for(const id of ['import-path','load-reference','file-upload','dataset-select'])$(id).disabled=unavailable||loading;$('cancel-job').disabled=unavailable;$('refresh-hardware').disabled=unavailable||S.refreshingHardware||oldBackend;$('recommended-workers').disabled=unavailable||oldBackend;}
 function step(id){$(id).scrollIntoView({behavior:'smooth',block:'start'});}
 
 function datasetRoot(id,entries=S.datasets){
@@ -61,6 +62,8 @@ function syncDatasetOptions(){
 }
 function jobInScope(j){return S.datasetIds.has(j.dataset_id)||S.datasetIds.has(j.output_dataset_id);}
 function resetJobPanel(){
+  $('tune-plot').replaceChildren(); delete $('tune-plot').dataset.jobId; $('download-tuning').hidden=true;
+  $('tune-diagnostics').disabled=true;
   $('job-status').textContent='就绪';$('job-status').className='pill';
   $('job-message').textContent='选择数据和计算范围后即可开始。';$('job-count').textContent='—';$('job-elapsed').textContent='00:00';
   $('progress-bar').classList.remove('indeterminate');$('progress-bar').style.width='0%';
@@ -73,7 +76,7 @@ function resetDatasetWorkspace(){
   S.view='spectrum';for(const b of $('plot-tabs').children)b.classList.toggle('active',b.dataset.view===S.view);
   if($('fit-stage').value==='stage2')$('fit-stage').value='both';
   $('preprocess-history').replaceChildren();$('notice').classList.add('hidden');
-  resetJobPanel();renderJobs();renderMapOptions();renderPixelStats();Plotly.purge('heatmap');$('map-empty').classList.remove('hidden');renderSpectrum();
+  resetJobPanel();renderJobs();renderMapOptions();renderPixelStats();Plotly.purge('heatmap');$('download-map').disabled=true;$('map-empty').classList.remove('hidden');renderSpectrum();
 }
 async function refreshDatasets(){
   const entries=await api('/api/datasets');S.datasets=entries;
@@ -94,6 +97,7 @@ async function selectDataset(id,imported=null,selection=++S.selectionRevision){
   for(const id of ['roi-y0','roi-y1'])$(id).max=S.dataset.shape[0];
   for(const id of ['roi-x0','roi-x1'])$(id).max=S.dataset.shape[1];
   $('roi-y1').value=Math.min(Number($('roi-y1').value),S.dataset.shape[0]);$('roi-x1').value=Math.min(Number($('roi-x1').value),S.dataset.shape[1]);
+  if(S.dataset.known_T_K!=null)$('known-t').value=S.dataset.known_T_K;
   $('pixel-count').textContent=fmt(S.dataset.pixels,0);$('spatial-shape').textContent=`${S.dataset.shape[0]} × ${S.dataset.shape[1]} pixels`;
   $('channel-count').textContent=fmt(S.dataset.shape[2],0);$('energy-step').textContent=`${fmt(S.dataset.energy_step,4)} meV / channel`;
   $('energy-range').textContent=`${fmt(S.dataset.energy_min,1)} → ${fmt(S.dataset.energy_max,1)}`;
@@ -133,6 +137,7 @@ const chartConfig={responsive:true,displaylogo:false,modeBarButtonsToRemove:['la
 function baseLayout(){return structuredClone(commonLayout);}
 function renderMapOptions(){const prior=$('map-select').value;$('map-select').replaceChildren(...['intensity',...Object.keys(S.maps).filter(k=>NAMES[k])].map(k=>opt(k,NAMES[k])));if([...$('map-select').options].some(o=>o.value===prior))$('map-select').value=prior;}
 function renderHeatmap(){
+  $('download-map').disabled=true;
   if(!S.preview)return;$('map-empty').classList.add('hidden');const choice=$('map-select').value;const source=choice==='intensity'?S.preview.intensity:S.maps[choice];if(!source)return;const z=source.map(row=>row.map(v=>typeof v==='boolean'?Number(v):v));
   const ny=z.length,nx=z[0].length;const layout=baseLayout();layout.margin={t:13,r:48,b:34,l:41};layout.showlegend=false;layout.plot_bgcolor='rgba(255,255,255,.20)';layout.xaxis={...layout.xaxis,title:{text:'X / pixel',font:{size:9}},constrain:'domain',dtick:nx<=8?1:undefined};layout.yaxis={...layout.yaxis,title:{text:'Y / pixel',font:{size:9}},autorange:'reversed',scaleanchor:'x',constrain:'domain',dtick:ny<=8?1:undefined};
   layout.uirevision=`${S.dataset.id}-${choice}`;
@@ -146,6 +151,7 @@ function renderHeatmap(){
   }
   const scale=choice.startsWith('T_')&&choice!=='T_inferred_mask'&&choice!=='T_valid_mask'?'Turbo':[[0,'#10275a'],[.22,'#235eb0'],[.5,'#0ea5b5'],[.77,'#79d5ad'],[1,'#f6f5b0']];
   Plotly.react('heatmap',[{type:'heatmap',z,x:Array.from({length:nx},(_,i)=>i+1),y:Array.from({length:ny},(_,i)=>i+1),colorscale:scale,hoverongaps:false,colorbar:{thickness:8,len:.83,x:1.03,tickfont:{size:9},outlinewidth:0},hovertemplate:'Y %{y} · X %{x}<br>%{z:.5g}<extra></extra>'},{type:'scatter',x:[S.pixel[1]+1],y:[S.pixel[0]+1],mode:'markers',marker:{symbol:'square-open',color:'#fff',size:12,line:{width:2}},hoverinfo:'skip'}],layout,{...chartConfig,displayModeBar:false});
+  $('download-map').disabled=false;
   const el=$('heatmap');if(el.removeAllListeners)el.removeAllListeners('plotly_click');el.on('plotly_click',ev=>{const p=ev.points[0];if(p?.data?.type==='heatmap')action(()=>selectPixel(p.y-1,p.x-1));});
   $('map-caption').textContent=choice==='T_joint'?'联合温度 · 有效数据锚点 + 原版单向空间推断':`${NAMES[choice]} · 点击选点 · 拖动缩放`;
 }
@@ -167,7 +173,7 @@ function renderSpectrum(){
     layout.yaxis.title.text='特征 / 权重';layout.yaxis.range=[0,1.05];if(r?.attention.length){traces.push(curve(r.energy,r.attention,'特征分数','#7c3aed',1.4),curve(r.energy,r.alpha,'拟合 Alpha','#0d9488',1.4));caption='Stage 2 原版 Attention 与拟合窗口';}
   }
   if(!traces.length){layout.annotations=[{text:S.preview?'此视图将在对应阶段计算完成后显示':'载入数据后，在热图中选择一个像素',xref:'paper',yref:'paper',x:.5,y:.5,showarrow:false,font:{color:'#94a3b8',size:12}}];layout.xaxis.range=[-250,250];layout.yaxis.range=[0,1];caption='等待计算结果';}
-  Plotly.react('spectrum',traces,layout,chartConfig);$('spectrum-caption').textContent=caption;
+  Plotly.react('spectrum',traces,layout,chartConfig);$('download-plot').disabled=!traces.length;$('spectrum-caption').textContent=caption;
 }
 
 function updateScope(){
@@ -192,7 +198,7 @@ function updateScope(){
   const detail=count<=1?'单像素直接计算':parallel?(stage2?`${workers} 进程扫描温度`:`${workers} 进程 · ${blocks} 块 · ${sizes} · 首轮最多 ${Math.min(workers,blocks)} 块同时计算`):'串行对照 · 列优先热启动';
   $('run-estimate').textContent=`将计算 ${fmt(count,0)} 个像素 · ${detail}`;
   $('execution-note').textContent=parallel?(stage2?'Stage 2 复用所选记录的 Stage 1，按像素调度，不重新分块。':({balanced:'沿相邻蛇形路径均分像素，每块相差最多 1 个像素，允许切开一列。',vertical:'按完整列切分，块数不超过所选列数，列数不能整除时允许宽度不同。',horizontal:'按完整行切分，块数不超过所选行数，行数不能整除时允许高度不同。',grid:'分别设置沿 Y 的行数和沿 X 的列数，总块数 = 行数 × 列数；超出像素尺寸时缩减，余数均分。'}[mode]+' 空闲进程继续领取；块内相邻热启动，跨块空间邻域保留。改变分块会改变初值路径，温度不保证完全一致。')):'保留原程序的列优先遍历、热启动和数值库线程设置，供同一数据集对照。';
-  $('parallel-hint').textContent=`本机 ${S.config?.logical_cpus||'—'} 个逻辑线程，推荐 ${S.config?.parallel_workers||1} 个进程（线程数 − 2，最少 1，最多 ${S.config?.max_parallel_workers||61}）。当前${S.workerMode==='auto'?'跟随推荐':'为手动值'}；块数 0 = max(1, 3 × 进程数 − 4)，受像素数 / 方向限制。`;
+  $('parallel-hint').textContent=`本机 ${S.config?.logical_cpus||'—'} 个逻辑线程，推荐 ${S.config?.parallel_workers||1} 个进程（默认最多 8，按可用核心数限制）。当前${S.workerMode==='auto'?'跟随推荐':'为手动值'}；块数 0 = max(1, 3 × 进程数 − 4)，受像素数 / 方向限制。`;
 }
 function parallelOptions(){
   const parallel_workers=$('parallel-workers').disabled?(S.config?.parallel_workers||1):Number($('parallel-workers').value),stripe_count=$('stripe-count').disabled?0:Number($('stripe-count').value);
@@ -227,12 +233,21 @@ async function refreshHardware(){
     tell(`配置已重新检测：${S.config.logical_cpus} 个逻辑线程，推荐 ${S.config.parallel_workers} 个并行。${S.workerMode==='manual'?'已保留手动并行数。':'已更新默认并行数。'}${S.running?'当前任务配置保持不变。':''}`);
   }finally{S.refreshingHardware=false;$('refresh-hardware').textContent='重新检测 ↻';busy(S.loading);}
 }
-function settings(){
+function formSettings(){
   const low=Number($('temp-min').value),high=Number($('temp-max').value),step=Number($('temp-step').value);
   if(!Number.isFinite(step)||step<=0||high<=low||Math.floor((high-low)/step)>999)throw new Error('温度范围或步长无效');
   let advanced;try{advanced=JSON.parse($('advanced-json').value||'{}');}catch{throw new Error('高级参数不是有效的 JSON');}
   if(!advanced||Array.isArray(advanced)||typeof advanced!=='object')throw new Error('高级参数应为 JSON 对象');
-  return {crop_range:[Number($('crop-min').value),Number($('crop-max').value)],zlp_model_type:$('model-type').value,stage1_speed_profile:$('profile').value,stage1_hierarchical_enabled:$('hierarchy').checked,datacube_stage1_auto_sparse_pm_enabled:$('calibration').checked,stage2_T_grid:Array.from({length:Math.floor((high-low)/step)+1},(_,i)=>low+i*step),...advanced};
+  return {datacube_checkpoint_enabled:$('save-resume').checked,datacube_use_warm_start:$('pixel-warm').checked,crop_range:[Number($('crop-min').value),Number($('crop-max').value)],zlp_model_type:$('model-type').value,stage1_speed_profile:$('profile').value,stage1_hierarchical_enabled:$('hierarchy').checked,datacube_stage1_auto_sparse_pm_enabled:$('calibration').checked,stage2_T_grid:Array.from({length:Math.floor((high-low)/step)+1},(_,i)=>low+i*step),...advanced};
+}
+function settings(){
+  const values=formSettings();
+  if(!S.strategy) return values;
+  const result={...S.strategy};
+  for(const [key,value] of Object.entries(values)){
+    if(!(key in result)||JSON.stringify(value)!==JSON.stringify(S.strategyForm[key])) result[key]=value;
+  }
+  return result;
 }
 async function startFit(){
   if(!S.dataset)return;busy(true);
@@ -241,11 +256,12 @@ async function startFit(){
 async function preprocess(){if(!S.dataset)return;busy(true);try{const job=await api('/api/preprocess',{dataset_id:S.dataset.id,device:$('backend').value,align:$('align').checked,rank:Number($('svd-rank').value),smooth_points:Number($('smooth-points').value)});S.running=job.id;S.job=job;renderJob(job);await refreshJobs();}finally{busy(false);}}
 function renderJob(j){
   const active=ACTIVE.includes(j.status);$('job-status').textContent=STATUS[j.status]||j.status;$('job-status').className=`pill ${active?'busy':j.status==='completed'?'ready':''}`;
-  $('job-message').textContent=j.message;$('job-elapsed').textContent=duration(j.elapsed_seconds);$('job-count').textContent=j.kind==='fit'?`${fmt(j.completed_pixels||0,0)} / ${fmt(j.total_pixels||0,0)} 像素已保存`:'预处理整个数据集';
+  $('job-message').textContent=j.message;$('job-elapsed').textContent=duration(j.elapsed_seconds);$('job-count').textContent=j.kind==='fit'?`${fmt(j.completed_pixels||0,0)} / ${fmt(j.total_pixels||0,0)} 像素已保存`:j.kind==='tune'?`${j.done} / ${j.total} 次候选评估`:j.kind==='analysis'?`${j.done} / ${j.total}`:'预处理整个数据集';
   $('progress-bar').classList.toggle('indeterminate',active&&(!j.done||j.phase==='hierarchy'));$('progress-bar').style.width=active?`${Math.min(100,100*j.done/Math.max(j.total,1))}%`:j.status.startsWith('completed')?'100%':`${100*(j.completed_pixels||0)/Math.max(j.total_pixels||1,1)}%`;
   $('cancel-job').classList.toggle('hidden',!active||j.phase==='export');$('download-result').classList.toggle('hidden',!j.download_ready);$('download-result').href=`/api/jobs/${j.id}/download`;
   $('job-log').textContent=(j.events||[]).map(e=>`${new Date(e.time*1000).toLocaleTimeString('zh-CN',{hour12:false})}  ${e.message}`).join('\n')||'任务已创建';
   renderExecution(j);renderTimings(j);
+  if(typeof renderTuning === "function") renderTuning(j);
 }
 function executionLabel(j){return j.execution?.mode==='stripes'?(j.execution.traversal==='independent_pixels'?'并行温度扫描':`分块并行 · ${PARTITIONS[j.execution.partition_mode]||'竖向条带'}`):j.execution?.mode==='serial'?'串行对照':j.request?.execution_mode==='stripes'?'分块并行':'串行对照';}
 function renderExecution(j){
@@ -292,7 +308,7 @@ async function refreshJobs(){
 }
 function renderJobs(){
   $('jobs-list').replaceChildren();if(!S.jobs.length){const p=document.createElement('div');p.className='muted padded';p.textContent='尚无计算记录。先选择一个像素运行，检查谱线与温度扫描。';$('jobs-list').append(p);return;}
-  for(const j of S.jobs){const row=document.createElement('div');row.className=`job-row ${S.job?.id===j.id?'selected':''}`;row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',`查看任务 ${j.id}`);const icon=document.createElement('div');icon.className='job-icon';icon.textContent=j.kind==='preprocess'?'≋':'∿';const main=document.createElement('div');main.className='job-main';const title=document.createElement('div');title.className='job-name';title.textContent=j.kind==='preprocess'?`ZLP / SVD 预处理 · ${j.device.toUpperCase()}`:`${j.request.stage==='stage1'?'Stage 1':j.request.stage==='stage2'?'Stage 2':'两阶段拟合'} · ${j.total_pixels||1} 像素 · ${executionLabel(j)}`;const meta=document.createElement('div');meta.className='job-meta';meta.textContent=`${new Date(j.created_at*1000).toLocaleString('zh-CN',{hour12:false})} · ${j.id}`;main.append(title,meta);const badge=document.createElement('span');badge.className=`pill ${ACTIVE.includes(j.status)?'busy':j.status==='completed'?'ready':''}`;badge.textContent=STATUS[j.status]||j.status;const t=document.createElement('span');t.className='job-time';t.textContent=duration(j.elapsed_seconds);row.append(icon,main,badge,t);row.onclick=()=>action(()=>selectJob(j.id));row.onkeydown=e=>{if(e.key==='Enter')row.click();};$('jobs-list').append(row);}
+  for(const j of S.jobs){const row=document.createElement('div');row.className=`job-row ${S.job?.id===j.id?'selected':''}`;row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',`查看任务 ${j.id}`);const icon=document.createElement('div');icon.className='job-icon';icon.textContent=j.kind==='preprocess'?'≋':'∿';const main=document.createElement('div');main.className='job-main';const title=document.createElement('div');title.className='job-name';title.textContent=j.kind==='analysis'?'光谱分析 · '+j.request.operation:j.kind==='tune'?'参考温度调参 · '+j.request.algorithm:j.kind==='preprocess'?`ZLP / SVD 预处理 · ${j.device.toUpperCase()}`:`${j.request.stage==='stage1'?'Stage 1':j.request.stage==='stage2'?'Stage 2':'两阶段拟合'} · ${j.total_pixels||1} 像素 · ${executionLabel(j)}`;const meta=document.createElement('div');meta.className='job-meta';meta.textContent=`${new Date(j.created_at*1000).toLocaleString('zh-CN',{hour12:false})} · ${j.id}`;main.append(title,meta);const badge=document.createElement('span');badge.className=`pill ${ACTIVE.includes(j.status)?'busy':j.status==='completed'?'ready':''}`;badge.textContent=STATUS[j.status]||j.status;const t=document.createElement('span');t.className='job-time';t.textContent=duration(j.elapsed_seconds);row.append(icon,main,badge,t);row.onclick=()=>action(()=>selectJob(j.id));row.onkeydown=e=>{if(e.key==='Enter')row.click();};$('jobs-list').append(row);}
 }
 async function selectJob(id){
   // Dataset and job selections share one intent token, including dataset loads
@@ -321,7 +337,7 @@ async function poll(){
     if(selected){S.job=j;renderJob(j);if(j.kind==='fit'&&(oldCount!==j.completed_pixels||!ACTIVE.includes(j.status))){const maps=await api(`/api/jobs/${j.id}/maps`);if(revision!==S.scopeRevision||S.job?.id!==j.id)return;S.maps=maps;renderMapOptions();await loadPixelResult();renderHeatmap();renderSpectrum();}}
     if(!ACTIVE.includes(j.status)){
       S.running=null;busy(false);await refreshJobs();
-      if(jobInScope(j)&&!S.handled.has(j.id)){S.handled.add(j.id);if(j.kind==='preprocess'&&j.output_dataset_id){await selectDataset(j.output_dataset_id);if(jobInScope(j)&&S.dataset?.id===j.output_dataset_id)tell(`预处理完成，用时 ${duration(j.elapsed_seconds)}。已切换至处理后的数据。`);}else if(j.status==='failed')tell(j.error||j.message,true);else if(j.status==='completed_with_errors')tell(j.message,true);else if(j.status==='completed')tell(`计算完成，用时 ${duration(j.elapsed_seconds)}。可点击像素查看诊断并下载结果。`);}
+      if(jobInScope(j)&&!S.handled.has(j.id)){S.handled.add(j.id);if(j.kind==='preprocess'&&j.output_dataset_id){await selectDataset(j.output_dataset_id);if(jobInScope(j)&&S.dataset?.id===j.output_dataset_id)tell(`预处理完成，用时 ${duration(j.elapsed_seconds)}。已切换至处理后的数据。`);}else if(j.status==='failed')tell(j.error||j.message,true);else if(j.status==='completed_with_errors')tell(j.message,true);else if(j.kind==='tune'&&j.status==='completed')tell('参考调参完成，可预览并应用策略或下载报告。');else if(j.status==='completed')tell(`计算完成，用时 ${duration(j.elapsed_seconds)}。可点击像素查看诊断并下载结果。`);}
     }
   }catch(e){tell(e.message,true);}finally{S.polling=false;}
 }
@@ -330,6 +346,7 @@ async function importPath(path){
   try{const d=await api('/api/import',{path});await selectDataset(d.id,d);await refreshJobs();$('import-dialog').close();$('import-status').textContent='';tell(`已载入 ${d.name} · ${fmt(d.pixels,0)} 像素 × ${d.shape[2]} 通道`);}catch(e){$('import-status').textContent=e.message;throw e;}finally{busy(false);}
 }
 function attachEvents(){
+  if(typeof attachTuner === "function") attachTuner();
   $('notice').querySelector('button').onclick=()=>$('notice').classList.add('hidden');
   $('open-import').onclick=()=>{$('import-dialog').showModal();$('file-path').focus();};$('close-import').onclick=()=>$('import-dialog').close();
   $('import-form').onsubmit=e=>{e.preventDefault();action(()=>importPath($('file-path').value));};
@@ -348,7 +365,9 @@ function attachEvents(){
   $('refresh-jobs').onclick=()=>action(refreshJobs);
   $('plot-tabs').onclick=e=>{const b=e.target.closest('[data-view]');if(!b)return;S.view=b.dataset.view;for(const item of $('plot-tabs').children)item.classList.toggle('active',item===b);renderSpectrum();};
   $('scale-switch').onclick=e=>{const b=e.target.closest('[data-scale]');if(!b)return;S.scale=b.dataset.scale;for(const item of $('scale-switch').children)item.classList.toggle('active',item===b);renderSpectrum();};
-  $('download-plot').onclick=()=>action(()=>Plotly.downloadImage('spectrum',{format:'png',filename:`EELS-ZEST-Y${S.pixel[0]+1}-X${S.pixel[1]+1}-${S.view}`,width:1400,height:650,scale:2}));
+  $('analysis-tools').onclick=()=>{$('analysis-tools').href='/static/analysis.html?dataset='+encodeURIComponent(S.dataset?.id||'')+'&job='+encodeURIComponent(S.job?.id||'');};
+  $('download-map').onclick=()=>action(()=>downloadPlotPng([$('heatmap')],`EELS-ZEST-${S.dataset.id}-${$('map-select').value}`));
+  $('download-plot').onclick=()=>action(()=>downloadPlotPng([$('spectrum')],`EELS-ZEST-Y${S.pixel[0]+1}-X${S.pixel[1]+1}-${S.view}`,{width:1400,height:650}));
   for(const b of document.querySelectorAll('[data-scroll]'))b.onclick=()=>step(b.dataset.scroll);
   $('import-dialog').onclick=e=>{if(e.target===$('import-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}};
 }

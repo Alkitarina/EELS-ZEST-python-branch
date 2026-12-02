@@ -1,7 +1,7 @@
 # Attribution and adaptation notice
 
 This project is a Python/Web rewrite and adaptation of selected workflows from
-EELS-ZEST v2.1.0, especially `EELS_PearsonSparse_FullFit.m` and the preprocessing
+EELS-ZEST v2.2.0, following the original v2.1.0 port of `EELS_PearsonSparse_FullFit.m` and the preprocessing
 interface. It adds a browser workbench, CPU multiprocessing, configurable stripe
 scheduling, timing, persistence and interrupted-job status handling.
 
@@ -9,11 +9,16 @@ scheduling, timing, persistence and interrupted-job status handling.
 
 - Original project: https://github.com/Iridium-191/EELS-ZEST
 - Original releases: https://github.com/Iridium-191/EELS-ZEST/releases
-- Baseline release: https://github.com/Iridium-191/EELS-ZEST/releases/tag/v2.1.0
+- Current baseline: https://github.com/Iridium-191/EELS-ZEST/releases/tag/v2.2.0
+- Initial baseline: https://github.com/Iridium-191/EELS-ZEST/releases/tag/v2.1.0
 - Adaptation repository: https://github.com/Alkitarina/EELS-ZEST-python-branch
 - Public adaptation preparation date: 2026-09-30
 - Adaptation update (0.4.0): 2026-10-06; optional C++/pybind11 kernels,
   per-solve caches and buffer reuse, and optimized JSON/gzip persistence.
+
+- Web Parallel 2.0.0 (2026-12-02) ports the v2.2 reference tuner, fit weights,
+  historical analysis tools and MATLAB result interchange. It adds block-local
+  warm starts, checkpoint recovery and browser-side PNG export.
 
 ## Upstream copyright and license
 

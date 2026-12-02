@@ -2,6 +2,7 @@ import io
 import time
 import zipfile
 import json
+import gzip
 import pytest
 import numpy as np
 from scipy.io import loadmat
@@ -27,7 +28,8 @@ def test_import_preprocess_fit_export_reload_and_stage2(client, reference, tmp_p
     e = reference["ene"]
     y = reference["y"]
     source = tmp_path / "input.npz"
-    np.savez(source, data=np.tile(y, (2, 2, 1)), ene=e)
+    np.savez(source, data=np.tile(y, (2, 2, 1)), ene=e, x_nm=[2., 2.4], y_nm=[-1., -.5],
+             totint=np.full((2, 2), np.sum(y) + 100.))
     response = client.post("/api/import", json={"path": str(source)})
     assert response.status_code == 200, response.text
     d = response.json()
@@ -44,6 +46,8 @@ def test_import_preprocess_fit_export_reload_and_stage2(client, reference, tmp_p
     did = finished["output_dataset_id"]
     ds = client.get("/api/datasets/" + did).json()
     assert ds["history"][-1]["svd_rank"] == 1
+    assert ds["spatial_calibration"] == d["spatial_calibration"]
+    assert ds["import_counts"] == d["import_counts"]
     settings = {
         "stage1_fixed_EM": [12, 24, 48, 72, 96, 144, 200],
         "stage1_hierarchical_enabled": False,
@@ -77,6 +81,15 @@ def test_import_preprocess_fit_export_reload_and_stage2(client, reference, tmp_p
         } <= set(z.namelist())
         mat = loadmat(io.BytesIO(z.read("maps.mat")))
         assert mat["fit_status"][0, 0] == 1
+        np.testing.assert_array_equal(mat["spatial_positions_yx"], [[-1., 2.]])
+        assert json.loads(z.read("spatial_calibration.json"))["pixels"][0]["x_unit"] == "nm"
+        saved_pixel = json.loads(gzip.decompress(z.read("pixels/000000.json.gz")))
+        assert saved_pixel["total_counts"] == np.sum(saved_pixel["raw_data"])
+        assert saved_pixel["count_info"]["source_totint"] == np.sum(y) + 100.
+        assert saved_pixel["count_info"]["imported_full_counts"] == np.sum(y)
+        assert saved_pixel["total_counts"] != saved_pixel["norm_val"]
+        assert mat["counts_total"][0, 0] == saved_pixel["total_counts"]
+        assert json.loads(z.read("counts.json"))["total_counts"] == saved_pixel["total_counts"]
         timing = json.loads(z.read("timings.json"))
         assert timing == finished["timings"]
         assert timing == json.loads(z.read("summary.json"))["job"]["timings"]
@@ -86,6 +99,8 @@ def test_import_preprocess_fit_export_reload_and_stage2(client, reference, tmp_p
     import app
 
     app.DATASETS.clear()
+    assert client.get("/api/datasets/" + did).json()["spatial_calibration"] == d["spatial_calibration"]
+    assert client.get("/api/datasets/" + did).json()["import_counts"] == d["import_counts"]
     app.JOBS[j["id"]]["_state"] = {}
     reopened = client.get("/api/jobs/" + j["id"] + "/pixel?y=0&x=0").json()
     assert reopened["metrics"] == p["metrics"]
@@ -103,6 +118,9 @@ def test_import_preprocess_fit_export_reload_and_stage2(client, reference, tmp_p
     assert last["status"] == "completed", last
     pixel = client.get("/api/jobs/" + last["id"] + "/pixel?y=0&x=0").json()
     assert pixel["stage2_status"] == "ok", pixel
+    assert pixel["spatial_position"] == p["spatial_position"]
+    assert pixel["total_counts"] == p["total_counts"]
+    assert pixel["count_info"]["source_totint"] == p["count_info"]["source_totint"]
     assert pixel["T"] in settings["stage2_T_grid"]
 
 
@@ -141,7 +159,7 @@ def test_scheduling_api_validation_and_config(client):
 
     config = client.get("/api/config").json()
     assert config["parallel_workers"] <= config["logical_cpus"]
-    assert config["parallel_workers"] == max(1, min(61, config["logical_cpus"] - 2))
+    assert config["parallel_workers"] == max(1, min(8, config["hardware"]["physical_cores"] or config["logical_cpus"]))
     assert config["stripe_count"] == 0
     assert config["auto_stripes_per_worker"] == 3
     assert config["auto_stripes_offset"] == 4
@@ -175,7 +193,7 @@ def test_grid_api_validation_and_forwarding(client, monkeypatch):
 def test_release_version_consistent_across_api_and_page(client):
     from zest import __version__
 
-    assert __version__ == "1.1.0"
+    assert __version__ == "2.0.0"
     assert client.get("/api/health").json()["version"] == __version__
     assert client.get("/api/config").json()["version"] == __version__
     assert client.get("/openapi.json").json()["info"]["version"] == __version__

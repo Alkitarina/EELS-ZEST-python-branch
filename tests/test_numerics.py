@@ -41,8 +41,8 @@ def test_matlab_design_regularization_and_temperature(reference, device):
         r["stage2"]["attention"]["feature_score"],
         atol=1e-12,
     )
-    assert st["T_fit"] == r["stage2"]["T_fit"]
-    assert st["T_uncertainty"] == r["stage2"]["T_uncertainty"]
+    assert st["T_fit"] == r["stage2"]["T_fit"] == 340
+    assert st["T_uncertainty"] == r["stage2"]["T_uncertainty"] == 20
     if device == "gpu":
         assert b.gpu_operations > 0
 
@@ -72,7 +72,7 @@ def test_storage_roundtrip_retains_bounds_and_diagnostics(reference, tmp_path):
     np.testing.assert_equal(saved["probe_bounds"], r["probe_bounds"])
     np.testing.assert_allclose(saved["theta"], r["theta"])
     st = stage2.solve(saved, reference["s"])
-    assert st["T_fit"] == reference["stage2"]["T_fit"]
+    assert st["T_fit"] == 340
 
 
 def test_nonpropagating_temperature_inference(reference):
@@ -126,6 +126,8 @@ def test_original_auto_order_and_explicit_l1():
     )
     layout = {"pm_s": np.array([0]), "pm_a": np.array([], int)}
     x, info = stage1.inner(A, y, w, R, rhs, e, s, Backend(), layout)
+    assert info["original_method"] == "quadprog" and abs(x[0] - 1.5) < 1e-8
+    x, info = stage1.inner(A, y, w, R, rhs, e, dict(s, web_model_version="2.1.0"), Backend(), layout)
     assert info["original_method"] == "lsqlin" and abs(x[0] - 2) < 1e-10
     x, info = stage1.inner(
         A, y, w, R, rhs, e, dict(s, inner_solver="quadprog"), Backend(), layout

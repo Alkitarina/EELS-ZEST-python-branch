@@ -26,7 +26,10 @@ def attention(r, s):
     a = abs(e)
     hard = sorted(abs(col(s["stage2_window_meV"])))
     win = sorted(abs(col(s["stage2_attention_window_meV"])))
-    win = [min(win[0], hard[0]), max(win[1], hard[1])]
+    win = win if len(win) >= 2 else hard
+    low, high = min(win[0], hard[0]), max(win[-1], hard[-1])
+    start = low * s.get("stage2_attention_start_scale", 1)
+    win = [start, start + (high-low) * s.get("stage2_attention_span_scale", 1)]
     broad = (a >= win[0]) & (a <= win[1])
     sig = mov(abs(r["raw_data_norm"] - r["stage1"]["zlp_norm"]), 7, "median")
     grad = np.r_[0, abs(np.diff(mov(sig, 9)))]
@@ -126,7 +129,7 @@ def dense_grid(att, s, kind, hard=None):
         return np.empty(0)
     lo = max(min(abs(col(s["stage2_window_meV"]))), max(s["em_min_meV"], 0))
     hi = max(
-        max(abs(col(s["stage2_attention_window_meV"]))),
+        max(att["window_meV"]) if "window_meV" in att else max(abs(col(s["stage2_attention_window_meV"]))),
         max(abs(col(s["stage2_window_meV"]))),
     )
     if np.size(s[p + "_min_meV"]):
@@ -157,7 +160,12 @@ def make_basis(r, att, s):
     minimum = int(s["stage2_ratio_min_pairs"])
     hard = np.ones(len(old), bool)
     status = "legacy_all_hard_be"
-    if s["stage2_attention_hardbe_only_enabled"]:
+    fixed = np.sort(np.abs(col(s.get("stage2_fixed_hard_be_window_meV", []))))[:2]
+    use_fixed = len(fixed) == 2 and np.isfinite(fixed).all() and fixed[1] > fixed[0]
+    if use_fixed:
+        hard = (old >= fixed[0]) & (old <= fixed[1])
+        status = "fixed_hard_be_window" if sum(hard) >= minimum else "insufficient_fixed_hard_be_window_pairs"
+    elif s["stage2_attention_hardbe_only_enabled"]:
         hard = score >= threshold
         status = "threshold_ok"
         if sum(hard) < minimum:
@@ -170,7 +178,11 @@ def make_basis(r, att, s):
         if sum(hard) < minimum:
             status = "insufficient_hard_be_attention_pairs"
     eh = np.unique(np.r_[old[hard], dense_grid(att, s, "hard")])
+    if use_fixed:
+        eh = eh[(eh >= fixed[0]) & (eh <= fixed[1])]
     es = np.unique(np.r_[old[~hard], dense_grid(att, s, "soft", eh)])
+    if use_fixed:
+        es = es[(es < fixed[0]) | (es > fixed[1])]
     em = np.unique(np.r_[eh, es])
     hard2 = np.any(abs(em[:, None] - eh[None, :]) <= 1e-8, axis=1)
     soft = ~hard2
@@ -435,6 +447,8 @@ def solve(r, settings=None, backend=None, progress=None):
     tick = time.perf_counter()
     e = col(r["ene_corrected"])
     y = col(r["raw_data_norm"])
+    if s.get("web_model_version") == "2.2.0":
+        s = stage1.adaptive(e, y, s)
     z = col(r["stage1"]["zlp_norm"])
     att = attention(r, s)
     hard_win = sorted(abs(col(s["stage2_window_meV"])))
@@ -497,7 +511,8 @@ def solve(r, settings=None, backend=None, progress=None):
     joint = np.maximum(
         np.clip(s["stage2_global_joint_weight_floor"], 0.01, 1), np.clip(local, 0, 1)
     )
-    w = stage1.weights(e, y, s) * np.sqrt(joint)
+    base = stage1.weights(e, y, s, stage=0)
+    w = base * np.sqrt(joint)
     anti = (e < -hard_win[0]) & (e >= -hard_win[1])
     w[anti] *= np.sqrt(max(s["stage2_antistokes_fit_weight_boost"], 1))
     if s["stage2_far_tail_downweight_enabled"]:
@@ -519,6 +534,17 @@ def solve(r, settings=None, backend=None, progress=None):
                 / max(s["stage2_far_tail_downweight_width_meV"], EPS)
             )
         w *= np.sqrt(np.clip(profile, scale, 1))
+    if s["web_model_version"] == "2.2.0":
+        from .fit_weights import balance
+        reference = w ** 2
+        regional = (stage1.weights(e, y, s, stage=2) / base) ** 2
+        soft_floor = np.clip(s["stage2_fit_sigmoid_min_weight"], .05, .95)
+        feature_floor = np.clip(s["stage2_attention_floor"], .05, .95)
+        target = (soft_floor + (1-soft_floor)*alpha) * (feature_floor + (1-feature_floor)*pairfeat)
+        ratio = balance(reference, regional * np.maximum(target, .0025)**s["stage2_attention_weight_strength"])
+        w *= np.sqrt(ratio)
+        att["data_weight_policy"] = dict(reference_weights=reference, effective_weights=w**2,
+                                         relative_multiplier=ratio, sum_ratio=sum(w**2)/sum(reference))
     zr = zlp_basis(r, mask, s)
     nb = nh + 2 * ns
     nz = zr["B"].shape[1]
@@ -527,7 +553,7 @@ def solve(r, settings=None, backend=None, progress=None):
     scanset = {}
     scan_s = dict(
         s,
-        inner_solver="lsqlin",
+        inner_solver=s["stage2_scan_inner_solver"],
         tail_overshoot_constraint=s["stage2_scan_tail_overshoot_constraint"],
     )
     target = y - z
@@ -752,6 +778,9 @@ def solve(r, settings=None, backend=None, progress=None):
         temperature_profile=dict(
             T_grid=ts,
             cost_raw=costs,
+            joint_data_mse=np.array([scanset[t]["data_cost"] for t in ts]),
+            attention_data_mse=np.array([scanset[t]["attention_cost"] for t in ts]),
+            regularization_cost=np.array([scanset[t]["regularization_cost"] for t in ts]),
             cost_smooth=cs,
             linearity_R2=np.array([scanset[t]["linearity_R2"] for t in ts]),
             effective_pair_count=np.array(

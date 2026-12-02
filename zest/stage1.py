@@ -169,19 +169,19 @@ def initial(e, y, s, previous=None):
     lb, ub = bounds(s)
     if previous is not None and np.size(previous) == 2 + 5 * n:
         return np.clip(col(previous), lb, ub)
-    widths = np.minimum(
+    widths = s.get("stage1_initial_width_scale", 1) * np.minimum(
         np.linspace(0.8, 26, n),
         0.65 * expand(s["zlp_component_width_max_meV"], n, s["zlp_width_bounds"][1]),
     )
     heavy = s["stage1_zlp_gain_heavy_init_enabled"]
     sl = (
-        widths * np.linspace(1.02, max(s["stage1_zlp_gain_width_boost"], 1.02), n)
+        widths * np.linspace(1.02, max(s["stage1_zlp_gain_width_boost"], EPS), n)
         if heavy
         else widths
     )
     sr = (
         widths
-        * np.linspace(1, min(max(s["stage1_zlp_loss_width_scale"], 0.55), 1.25), n)
+        * np.linspace(1, max(s["stage1_zlp_loss_width_scale"], EPS), n)
         if heavy
         else widths * np.linspace(1.05, 1.8, n)
     )
@@ -293,6 +293,9 @@ def design(e, em, p, s, b, kernel=None, plans=None, out=None):
 
 
 def adaptive(e, y, s):
+    from .fit_weights import fwhm_window
+    if s["adaptive_zlp_region_enabled"] and s.get("adaptive_zlp_region_method") == "fwhm":
+        return fwhm_window(e, y, s)
     s = s.copy()
     search = abs(e) <= s["adaptive_zlp_region_search_meV"]
     if not s["adaptive_zlp_region_enabled"] or sum(search) < 7:
@@ -341,11 +344,11 @@ def tail_profile(e, s):
     a = abs(e)
     mask = (a >= start) & (a <= end)
     return expit((a - start) / w) * expit((end - a) / w) * np.where(
-        e < 0, max(s["stage1_zlp_fartail_gain_boost"], 1), 1
+        e < 0, max(s["stage1_zlp_fartail_gain_boost"], EPS), 1
     ) * mask, mask
 
 
-def weights(e, y, s):
+def weights(e, y, s, stage=1):
     a = abs(e)
     core = expit((s["core_downweight_width"] - a) / 4)
     shoulder = expit((a - s["core_downweight_width"]) / 4) * expit(
@@ -382,7 +385,15 @@ def weights(e, y, s):
         1,
         s["dynamic_weight_max_gain"],
     )
-    w *= 1 + s["dynamic_weight_strength"] * (1 - core) * (balance - 1)
+    dynamic = s["dynamic_weight_strength"] * (1 - core) * (balance - 1)
+    w *= 1 + dynamic
+    if stage and s.get("web_model_version") == "2.2.0":
+        from . import fit_weights
+        profile = fit_weights.regional(e, core, high, tail, s, stage)
+        scale = s[f"stage{stage}_dynamic_weight_scale"]
+        if scale != 1:
+            profile *= (1 + scale * dynamic) / (1 + dynamic)
+        w *= fit_weights.balance(w, profile)
     return np.sqrt(np.where(np.isfinite(w) & (w > 0), w, 1))
 
 
@@ -463,6 +474,8 @@ def inner(A, y, w, R, r0, e, s, b, layout=None, bound=None, l1=True, workspace=N
         "lsqnonneg": ["lsqnonneg"],
     }
     methods = orders.get(requested, ["lsqlin", "lsqnonneg", "quadprog"])
+    if s.get("web_model_version") == "2.2.0" and np.any(penalty):
+        methods = ["quadprog"]
     failures = []
     for method in methods:
         try:
@@ -558,8 +571,8 @@ def extra_residual(theta, s):
         and s["stage1_zlp_gain_asym_shape_prior_weight"] > 0
     ):
         i = max(0, min(n - 1, round(s["stage1_zlp_gain_asym_prior_start_index"]) - 1))
-        wr = max(s["stage1_zlp_gain_asym_width_ratio"], 1)
-        sr = max(s["stage1_zlp_gain_asym_shape_ratio"], 1)
+        wr = max(s["stage1_zlp_gain_asym_width_ratio"], EPS)
+        sr = max(s["stage1_zlp_gain_asym_shape_ratio"], EPS)
         w = np.maximum(0, np.log(wr * p["sR"][i:] / np.maximum(p["sL"][i:], EPS)))
         ratio = p["mR"][i:] / p["mL"][i:] if is_pvoigt(s) else p["mL"][i:] / p["mR"][i:]
         rows.append(
@@ -641,6 +654,22 @@ def candidate(fast, cand, e, y, s):
     return result
 
 
+def optimization_mask(e, s):
+    limit = s["optimization_max_points"]
+    if not np.isfinite(limit) or limit <= 0 or len(e) <= limit:
+        return None
+    limit = max(20, int(np.floor(limit+.5)))
+    keep = abs(e) <= s["optimization_keep_core_meV"]
+    remaining = np.flatnonzero(~keep)
+    budget = min(len(remaining), max(0, limit-np.count_nonzero(keep)))
+    if budget:
+        indices = np.floor(np.linspace(0,len(remaining)-1,budget)+.5).astype(int)
+        keep[remaining[indices]] = True
+    if sum(keep) < min(limit,len(e)):
+        keep[np.floor(np.linspace(0,len(e)-1,min(limit,len(e)))+.5).astype(int)] = True
+    return keep
+
+
 def solve(e, y, settings=None, backend=None, previous=None, progress=None):
     s = defaults(settings)
     b = backend or Backend()
@@ -648,6 +677,8 @@ def solve(e, y, settings=None, backend=None, previous=None, progress=None):
     e, y, yn, norm = prepare(e, y, s)
     e, alignment = align(e, yn, s)
     previous = previous if previous is not None else s.get("initial_theta", [])
+    mask = optimization_mask(e, s)
+    e_opt, y_opt = (e[mask], yn[mask]) if mask is not None else (e, yn)
     rounds = s["stage1_rounds"]
     rounds = rounds if isinstance(rounds, list) else [rounds]
     if np.size(previous) and s["stage1_warm_start_skip_coarse"] and len(rounds) > 1:
@@ -656,9 +687,11 @@ def solve(e, y, settings=None, backend=None, previous=None, progress=None):
     history = []
     for ri, round_options in enumerate(rounds):
         rs = defaults(dict(s, **round_options))
+        rs["lambda_be_soft"] *= s["stage1_be_soft_scale"]
+        rs["em_step_meV"] *= s["stage1_em_step_scale"]
         em = make_em(e, rs)
         lb, ub = bounds(rs)
-        theta = initial(e, yn, rs, previous)
+        theta = initial(e_opt, y_opt, rs, previous)
         free = ub > lb
         theta[~free] = lb[~free]
         obj_s = dict(
@@ -667,7 +700,7 @@ def solve(e, y, settings=None, backend=None, previous=None, progress=None):
             tail_overshoot_constraint=rs["nonlinear_tail_overshoot_constraint"],
             lambda_pm_l1=0,
         )
-        obj_context = DecodeContext(e, yn, em, obj_s, b)
+        obj_context = DecodeContext(e_opt, y_opt, em, obj_s, b)
         count = [0]
         tick = time.perf_counter()
 
@@ -679,7 +712,7 @@ def solve(e, y, settings=None, backend=None, previous=None, progress=None):
         def objective(v):
             b.check()
             t = expand_theta(v)
-            residual = decode(t, e, yn, em, obj_s, b, context=obj_context, residual_only=True)
+            residual = decode(t, e_opt, y_opt, em, obj_s, b, context=obj_context, residual_only=True)
             count[0] += 1
             if progress and count[0] % 25 == 0:
                 progress(f"Stage 1 · {rs['name']} · 目标评估 {count[0]}")
@@ -708,7 +741,7 @@ def solve(e, y, settings=None, backend=None, previous=None, progress=None):
             max_nfev=int(rs["max_nonlinear_iter"]) + 1,
         )
         th = expand_theta(opt.x)
-        fast = decode(th, e, yn, em, obj_s, b, context=obj_context)
+        fast = decode(th, e, yn, em, obj_s, b, context=obj_context if mask is None else None)
         try:
             cand = decode(th, e, yn, em, rs, b)
             fit = candidate(fast, cand, e, yn, rs)
@@ -783,5 +816,7 @@ def solve(e, y, settings=None, backend=None, previous=None, progress=None):
         T_uncertainty=np.nan,
     )
     result["total_energy_shift_meV"] = alignment["applied_shift_meV"] + p["E_shift"]
+    if "zlp_region_policy" in eff:
+        result["zlp_region_policy"] = eff["zlp_region_policy"]
     result["weights_used"] = best["weights"]
     return result

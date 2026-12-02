@@ -1,5 +1,13 @@
 # 公开发布检查
 
+## 2026-12-02 · Web Parallel 2.0.0
+
+移植基准为上游 MATLAB v2.2.0。两阶段拟合、参考温度调参、历史分析工具、MATLAB 结果互通、分块调度与四邻热启动的入口和数值对照见 [移植记录](docs/MATLAB_V220.md)。
+
+- 公开副本使用合成输入完成从调参、导出再导入策略到两阶段拟合的往返测试。Python 测试 94 项通过，34 项跳过，其中 26 项需要可选 MATLAB 参考数据，8 项需要先编译 C++ 扩展。
+- 在 Edge 中用独立合成光谱实际下载六张 PNG，逐张读取文件头、尺寸与面板像素。验证了空间热图、2800 × 1300 像素光谱、四面板调参诊断、十面板完整诊断、单个图层以及四面板 RL 诊断。JavaScript 测试覆盖 PNG 合图、下载失败和既有工作区行为。
+- 使用已有 Python 3.12 环境。参考数据、浏览器下载的验证图片、测试运行目录及编译产物均保留在本机。
+
 ## 2026-10-13 · 1.1.0 同步
 
 - 版本统一为 **1.1.0**，开始维护 [CHANGELOG](CHANGELOG.md)，保留「未发布」入口。
@@ -44,7 +52,7 @@
 
 ## 来源与许可证
 
-来源于对 [Iridium-191/EELS-ZEST releases](https://github.com/Iridium-191/EELS-ZEST/releases) 的改写和改编，以 v2.1.0 为基础。README 和 NOTICE 保留原作者 Ruilin Mao 署名、来源链接与 GPL-3.0-only 说明；LICENSE 保留原文本。Plotly 的分发版权声明保留。
+来源于对 [Iridium-191/EELS-ZEST releases](https://github.com/Iridium-191/EELS-ZEST/releases) 的改写和改编，初始基准为 v2.1.0，当前基准为 v2.2.0。README 和 NOTICE 保留原作者 Ruilin Mao 署名、来源链接与 GPL-3.0-only 说明；LICENSE 保留原文本。Plotly 的分发版权声明保留。
 
 ## 发布范围
 

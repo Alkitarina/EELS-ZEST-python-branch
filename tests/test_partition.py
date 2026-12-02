@@ -5,8 +5,8 @@ from zest.parallel import default_workers, scheduling_options
 from zest.partition import partition_blocks, partition_boundaries
 
 
-@pytest.mark.parametrize("threads,expected", [(1, 1), (2, 1), (3, 1), (4, 2), (20, 18), (128, 61)])
-def test_threads_minus_two_with_pool_limits(threads, expected):
+@pytest.mark.parametrize("threads,expected", [(1, 1), (2, 2), (3, 3), (4, 4), (20, 8), (128, 8)])
+def test_upstream_worker_default_with_pool_limits(threads, expected):
     assert default_workers(threads) == expected
     assert scheduling_options(expected, 0)[1] == max(1, 3 * expected - 4)
 

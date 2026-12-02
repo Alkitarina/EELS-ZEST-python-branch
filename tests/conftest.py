@@ -32,3 +32,12 @@ def client(tmp_path_factory):
 
     with TestClient(app.app) as client:
         yield client
+
+@pytest.fixture
+def matlab_reference_array():
+    def locate(name):
+        path = ROOT / "reference" / name
+        if not path.is_file():
+            pytest.skip(f"Optional MATLAB reference {name} is not distributed; see reference/README.md")
+        return path
+    return locate

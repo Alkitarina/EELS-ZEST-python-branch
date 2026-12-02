@@ -1,0 +1,112 @@
+[
+  [
+    [
+      "parallel"
+    ],
+    "Use parallel for full datacubes; 2-4 workers on modest PCs, 8+ only if memory is comfortable."
+  ],
+  [
+    [
+      "checkpoint",
+      "resume"
+    ],
+    "Checkpoint saving is off by default. Enable it when needed; resume only with identical data, settings and output folder."
+  ],
+  [
+    [
+      "crop_range"
+    ],
+    "Choose the physically useful energy range. Narrower crops are faster but may miss high-frequency features."
+  ],
+  [
+    [
+      "energy_bin"
+    ],
+    "Use 2 for speed/noise reduction; use 1 when fine spectral structure matters."
+  ],
+  [
+    [
+      "zlp_component_width",
+      "zlp_signal_guard"
+    ],
+    "Increase guards or lower broad-width limits if the ZLP swallows low-frequency signal."
+  ],
+  [
+    [
+      "stage1_auto_sparse_pm",
+      "stage1_fixed_EM"
+    ],
+    "Stage 1 sparse source-intensity calibration: estimate a compact mode-energy grid from one representative pixel, then reuse it for the cube."
+  ],
+  [
+    [
+      "sigmoid",
+      "preserve_stage1_outside_attention"
+    ],
+    "Use sigmoid/tapered transitions so attention-window edges do not create artificial bad pixels."
+  ],
+  [
+    [
+      "prune"
+    ],
+    "Stage 2 default: paired attention selects hard-BE mode energies; all others retain independent soft source intensities."
+  ],
+  [
+    [
+      "em_",
+      "dense"
+    ],
+    "Controls EM-grid density. More centers improve smoothness but slow the fit."
+  ],
+  [
+    [
+      "smooth",
+      "sparse",
+      "lambda"
+    ],
+    "Increase smoothing for spiky source intensities; reduce sparsity/smoothing if real peaks are missed."
+  ],
+  [
+    [
+      "attention"
+    ],
+    "Controls feature-window selection. Lower thresholds or raise gain when obvious peaks are missed."
+  ],
+  [
+    [
+      "temperature_algorithm"
+    ],
+    "Attention hard-BE pairs provide temperature evidence; ZLP-guided inference never smooths data-valid temperatures."
+  ],
+  [
+    [
+      "hierarchical",
+      "spatial_zlp"
+    ],
+    "Hierarchical Stage 1 shares ZLP shape within spectral clusters while preserving per-pixel amplitudes and phonon source intensities."
+  ],
+  [
+    [
+      "spatial_refit"
+    ],
+    "Use for isolated bad pixels. Keep edge-aware behavior on for interfaces."
+  ],
+  [
+    [
+      "reliability",
+      "uncertainty"
+    ],
+    "Controls confidence diagnostics and outlier repair."
+  ],
+  [
+    [
+      "tail",
+      "overshoot"
+    ],
+    "Tune when the high-frequency tail is too high or too low."
+  ],
+  [
+    [],
+    "Keep default unless diagnostics point to this parameter."
+  ]
+]

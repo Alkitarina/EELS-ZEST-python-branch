@@ -112,7 +112,7 @@ class RegularizationPlan:
                     if ip:
                         span = add(blank(len(ip)), s["stage1_zlp_gain_tail_prior_weight"])
                         self.pairs = (span, xp.asarray(ip), xp.asarray(im),
-                                      max(s["stage1_zlp_gain_tail_prior_ratio"], 1),
+                                      max(s["stage1_zlp_gain_tail_prior_ratio"], EPS),
                                       np.sqrt(s["stage1_zlp_gain_tail_prior_weight"]))
         self.matrix, self.rhs = ((xp.concatenate(rows), xp.concatenate(rhs)) if rows else
                                  (blank(0), xp.zeros(0)))

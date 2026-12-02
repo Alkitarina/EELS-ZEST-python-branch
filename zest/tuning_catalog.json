@@ -1,0 +1,524 @@
+[
+  {
+    "name": "zlp_fwhm_guard_factor",
+    "lower": 0.3,
+    "upper": 3.5,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_be_soft_scale",
+    "lower": 0.02,
+    "upper": 50,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage1_initial_width_scale",
+    "lower": 0.3,
+    "upper": 3,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_asym_width_ratio",
+    "lower": 0.5,
+    "upper": 3,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_asym_shape_ratio",
+    "lower": 0.5,
+    "upper": 3,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_tail_prior_ratio",
+    "lower": 0.5,
+    "upper": 5,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "zlp_fwhm_core_factor",
+    "lower": 0.25,
+    "upper": 2.5,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_core_data_weight",
+    "lower": 0.02,
+    "upper": 2,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_fartail_gain_boost",
+    "lower": 0.3,
+    "upper": 5,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_asym_shape_prior_weight",
+    "lower": 0.0001,
+    "upper": 0.15,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_core_anchor_weight",
+    "lower": 0.0005,
+    "upper": 0.6,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_width_boost",
+    "lower": 0.5,
+    "upper": 4,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_loss_width_scale",
+    "lower": 0.25,
+    "upper": 2.5,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "lambda_pm_l1",
+    "lower": 0,
+    "upper": 0.01,
+    "group": "PM and EM"
+  },
+  {
+    "name": "lambda_pm_smooth",
+    "lower": 1e-05,
+    "upper": 0.1,
+    "group": "PM and EM"
+  },
+  {
+    "name": "lambda_pm_l2",
+    "lower": 1e-07,
+    "upper": 0.01,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage1_em_step_scale",
+    "lower": 0.5,
+    "upper": 3,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_attention_start_scale",
+    "lower": 0.25,
+    "upper": 2.5,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_attention_span_scale",
+    "lower": 0.25,
+    "upper": 1.6,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_attention_threshold",
+    "lower": 0.03,
+    "upper": 0.7,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_attention_fit_threshold",
+    "lower": 0.02,
+    "upper": 0.6,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_attention_peak_sigma_meV",
+    "lower": 1,
+    "upper": 20,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage1_shoulder_weight_ratio",
+    "lower": 0.25,
+    "upper": 4,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage1_vibration_weight_ratio",
+    "lower": 0.25,
+    "upper": 4,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage1_tail_weight_ratio",
+    "lower": 0.25,
+    "upper": 3,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage1_dynamic_weight_scale",
+    "lower": 0.25,
+    "upper": 2.5,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_gain_weight_ratio",
+    "lower": 0.5,
+    "upper": 2.5,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_lowfreq_weight_ratio",
+    "lower": 0.25,
+    "upper": 4,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_highfreq_weight_ratio",
+    "lower": 0.25,
+    "upper": 4,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_tail_weight_ratio",
+    "lower": 0.25,
+    "upper": 3,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_dynamic_weight_scale",
+    "lower": 0.25,
+    "upper": 2.5,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_attention_weight_strength",
+    "lower": 0,
+    "upper": 1,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_zlp_refine_scale_bound",
+    "lower": 0.01,
+    "upper": 0.3,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_scale_l2",
+    "lower": 0.005,
+    "upper": 5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tilt_bound",
+    "lower": 0.01,
+    "upper": 0.4,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tilt_l2",
+    "lower": 0.005,
+    "upper": 5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_shift_bound_meV",
+    "lower": 0.1,
+    "upper": 4,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_shift_l2",
+    "lower": 0.005,
+    "upper": 5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_width_bound",
+    "lower": 0.01,
+    "upper": 0.4,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_width_l2",
+    "lower": 0.005,
+    "upper": 5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tail_bound",
+    "lower": 0.01,
+    "upper": 0.5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tail_l2",
+    "lower": 0.005,
+    "upper": 5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tail_asym_bound",
+    "lower": 0.01,
+    "upper": 0.5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tail_asym_l2",
+    "lower": 0.005,
+    "upper": 5,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "zlp_center_limit",
+    "lower": 0.2,
+    "upper": 6,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "zlp_wide_component_l2",
+    "lower": 1e-06,
+    "upper": 0.1,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_tail_prior_weight",
+    "lower": 1e-06,
+    "upper": 0.1,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_shape_heavy_factor",
+    "lower": 0.4,
+    "upper": 2,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_loss_shape_light_factor",
+    "lower": 0.4,
+    "upper": 2,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_fartail_data_weight",
+    "lower": 0.02,
+    "upper": 2,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_fartail_anchor_weight",
+    "lower": 1e-05,
+    "upper": 0.1,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_core_anchor_width_meV",
+    "lower": 3,
+    "upper": 25,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "stage1_zlp_gain_asym_prior_start_index",
+    "lower": 1,
+    "upper": 4,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "zlp_signal_guard_weight",
+    "lower": 0.005,
+    "upper": 1,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "zlp_signal_guard_taper_meV",
+    "lower": 1,
+    "upper": 20,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "zlp_signal_guard_tail_floor",
+    "lower": 0.001,
+    "upper": 0.5,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "zlp_lowfreq_guard_weight",
+    "lower": 0.001,
+    "upper": 0.3,
+    "group": "Stage1 ZLP"
+  },
+  {
+    "name": "em_lowfreq_dense_step_factor",
+    "lower": 0.2,
+    "upper": 1,
+    "group": "PM and EM"
+  },
+  {
+    "name": "em_lowfreq_dense_max_step_meV",
+    "lower": 1,
+    "upper": 8,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_pm_smooth_weight",
+    "lower": 1e-06,
+    "upper": 0.1,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_pm_smooth_weight",
+    "lower": 0,
+    "upper": 0.1,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_pm_l2_weight",
+    "lower": 1e-10,
+    "upper": 0.01,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_pm_stage1_prior_weight",
+    "lower": 0,
+    "upper": 0.1,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_be_weight",
+    "lower": 0,
+    "upper": 0.1,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_pm_smooth_max_gap_meV",
+    "lower": 2,
+    "upper": 20,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_dense_step_meV",
+    "lower": 1,
+    "upper": 12,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_dense_extra_meV",
+    "lower": 0,
+    "upper": 60,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_soft_dense_hard_exclusion_meV",
+    "lower": 0.2,
+    "upper": 4,
+    "group": "PM and EM"
+  },
+  {
+    "name": "stage2_attention_floor",
+    "lower": 0.05,
+    "upper": 0.8,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_attention_gain",
+    "lower": 0.1,
+    "upper": 15,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_hard_be_pair_threshold",
+    "lower": 0.1,
+    "upper": 0.7,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_hard_be_pair_floor",
+    "lower": 0.01,
+    "upper": 0.1,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_fit_sigmoid_taper_meV",
+    "lower": 2,
+    "upper": 30,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_fit_sigmoid_min_weight",
+    "lower": 0.05,
+    "upper": 0.8,
+    "group": "Attention and BE selection"
+  },
+  {
+    "name": "stage2_global_joint_weight_floor",
+    "lower": 0.05,
+    "upper": 1,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_far_tail_weight_scale",
+    "lower": 0.02,
+    "upper": 1,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_far_tail_loss_budget_scale",
+    "lower": 0.02,
+    "upper": 1,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_far_tail_downweight_width_meV",
+    "lower": 4,
+    "upper": 40,
+    "group": "Data weights"
+  },
+  {
+    "name": "stage2_zlp_refine_tilt_scale_meV",
+    "lower": 20,
+    "upper": 140,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "stage2_zlp_refine_tail_scale_meV",
+    "lower": 20,
+    "upper": 160,
+    "group": "Stage2 ZLP"
+  },
+  {
+    "name": "core_weight",
+    "lower": 0.05,
+    "upper": 1,
+    "group": "Data weights"
+  },
+  {
+    "name": "shoulder_weight",
+    "lower": 0.1,
+    "upper": 3,
+    "group": "Data weights"
+  },
+  {
+    "name": "signal_weight",
+    "lower": 0.2,
+    "upper": 5,
+    "group": "Data weights"
+  },
+  {
+    "name": "highfreq_weight",
+    "lower": 0.3,
+    "upper": 6,
+    "group": "Data weights"
+  },
+  {
+    "name": "tail_weight",
+    "lower": 0.3,
+    "upper": 6,
+    "group": "Data weights"
+  },
+  {
+    "name": "dynamic_weight_noise_sigma",
+    "lower": 1,
+    "upper": 8,
+    "group": "Data weights"
+  },
+  {
+    "name": "dynamic_weight_max_gain",
+    "lower": 2,
+    "upper": 20,
+    "group": "Data weights"
+  }
+]

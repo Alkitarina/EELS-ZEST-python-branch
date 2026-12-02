@@ -19,15 +19,17 @@ import zipfile
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
 os.environ.setdefault("OMP_NUM_THREADS", "2")
 import numpy as np
-from scipy.io import savemat
+from scipy.io import savemat, loadmat
+from io import BytesIO
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from threadpoolctl import threadpool_limits
 
-from zest import __version__, data, pipeline, maps
+from zest import __version__, data, pipeline, maps, spatial, counts, tuning
+from zest.tuning_search import schedule
 from zest.backend import Backend, Cancelled, hardware
 from zest.numeric import clean_json
 from zest.settings import defaults
@@ -59,7 +61,7 @@ HARDWARE_GUARD = Lock()
 
 
 def recommended_workers():
-    return default_workers(CAPABILITIES.get("logical_cpus"))
+    return default_workers(CAPABILITIES.get("physical_cores") or CAPABILITIES.get("logical_cpus"))
 
 
 def refresh_hardware():
@@ -78,6 +80,36 @@ class PreprocessRequest(BaseModel):
     align: bool = True
     rank: int = Field(default=12, ge=0, le=512)
     smooth_points: int = Field(default=1, ge=1, le=101)
+
+
+class TuneRequest(BaseModel):
+    dataset_id: str
+    device: Literal["cpu"] = "cpu"
+    known_T_K: float = Field(gt=0, allow_inf_nan=False)
+    parameters: list[str] = Field(min_length=1, max_length=87)
+    algorithm: Literal["grouped_sa","grouped_pso","pso","gp","hybrid"] = "grouped_sa"
+    max_evaluations: int = Field(500,ge=1,le=2000)
+    residual_ratio: float = Field(2,ge=1,allow_inf_nan=False)
+    search_radius: float = Field(.12,ge=.025,le=.5)
+    annealing_temperature: float = Field(.1,gt=0,allow_inf_nan=False)
+    swarm_size: int = Field(12,ge=2,le=2000)
+    workers: int = Field(default_factory=recommended_workers,ge=1,le=MAX_WORKERS)
+    training_points: int = Field(32,ge=1)
+    heldout_points: int = Field(8,ge=0)
+    seed: int = Field(2206,ge=0)
+    roi: tuple[int,int,int,int] | None = None
+    settings: dict = Field(default_factory=dict)
+
+
+class AnalysisRequest(BaseModel):
+    dataset_id: str
+    operation: Literal["energy_map","line","spectrum","stack","bin","e2","sta","transfer","rl","peak","phonon","export","fit_export","diagnostic"]
+    device: Literal["cpu"] = "cpu"
+    roi: tuple[int,int,int,int] | None = None
+    window: tuple[float,float] = (-250,250)
+    options: dict = Field(default_factory=dict)
+    workers: int = Field(default_factory=recommended_workers,ge=1,le=MAX_WORKERS)
+    source_job_id: str | None = None
 
 
 class FitRequest(BaseModel):
@@ -111,8 +143,15 @@ def public_dataset(d):
     )
 
 
-def register_dataset(cube, energy, info):
+def register_dataset(cube, energy, info, context=None):
     uid = uuid.uuid4().hex[:12]
+    info = dict(info)
+    context = info.pop("_fit_context", {}) if context is None else context
+    if context:
+        np.savez_compressed(RUNTIME / "datasets" / f"{uid}.context.npz", **context)
+    info["input_counts"] = counts.dataset(cube, energy)
+    if not info.get("parent_id"):
+        info.setdefault("import_counts", info["input_counts"])
     d = dict(id=uid, cube=cube, energy=energy, info=info)
     np.savez_compressed(RUNTIME / "datasets" / f"{uid}.npz", data=cube, ene=energy)
     save_json(RUNTIME / "datasets" / f"{uid}.json", dict(id=uid, info=info))
@@ -184,10 +223,19 @@ def checkpoint(job, i, r, timing_phase="checkpoint"):
     if r is None:
         return
     coords = job.get("coords", [])
+    y, x = coords[i] if i < len(coords) else (0, 0)
+    counts.attach(r, job.get("_counts_context"), y, x)
     if i < len(coords):
         y, x = coords[i]
         r.setdefault("pixel_y", y + 1)
         r.setdefault("pixel_x", x + 1)
+        if job.get("spatial_calibration"):
+            r["spatial_position"] = spatial.position(job["spatial_calibration"], y, x)
+    if timing_phase == "checkpoint" and job.get("save_resume") and "error" not in r:
+        from zest.resume import save_first
+        phase = "stage2" if r.get("stage2",{}).get("status") == "ok" else "stage1"
+        if job["request"]["stage"] != "stage2" or phase == "stage2":
+            save_first(job_path(job)/"resume",phase,i,r)
     with job_phase(job, timing_phase):
         written = save_pixel(job_path(job) / "pixels" / f"{i:06d}.json.gz", r,
                              skip_unchanged=timing_phase == "export_pixels")
@@ -212,6 +260,45 @@ def pixel_result(job, y, x):
     return load_pixel(path) if path.exists() else None
 
 
+def dataset_context(uid):
+    path = RUNTIME / "datasets" / f"{uid}.context.npz"
+    if not path.exists():
+        return {}
+    with np.load(path,allow_pickle=False) as values:
+        return {k:values[k] for k in values.files}
+
+
+class FitPixels:
+    def __init__(self,job):
+        self.job=job
+        self.index={tuple(p):i for i,p in enumerate(job["coords"])}
+
+    def stored_maps(self):
+        path=job_path(self.job)/"maps.npz"
+        if not path.exists(): return {}
+        from zest.result_mat import MAP_KEYS
+        with np.load(path,allow_pickle=False) as arrays:
+            return {k:arrays[k] for k in MAP_KEYS.values() if k in arrays}
+
+    def settings(self):
+        path=job_path(self.job)/"settings.json"
+        return restore(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else {}
+
+    def __len__(self):
+        return len(self.index)
+
+    def get(self,p):
+        i=self.index.get(p)
+        if i is None:
+            return None
+        path=job_path(self.job)/"pixels"/f"{i:06d}.json.gz"
+        return load_pixel(path) if path.exists() else None
+
+    def __iter__(self):
+        for p in self.index:
+            yield p,self.get(p)
+
+
 def completed_entries(state):
     return [(i, state["coords"][i], r)
             for i, r in enumerate(state.get("results", [])) if r is not None]
@@ -227,6 +314,10 @@ def finalize(job, state):
         coordinates = [p for _, p, _ in entries]
         results = [r for _, _, r in entries]
         folder = job_path(job)
+        calibration = job.get("spatial_calibration") or spatial.from_metadata({}, state["shape"])
+        count_document, count_arrays, job["counts_summary"] = counts.export(
+            entries, state["shape"], job.get("_counts_context")
+        )
     # A completed pipeline already built the final maps. Partial/cancelled
     # pipelines have no final maps and must build from their saved slots here.
     if not state.get("maps"):
@@ -238,12 +329,14 @@ def finalize(job, state):
     mp = state["maps"]
     job["message"] = "正在导出 MAT / NPZ 图…"
     with timer.phase("export_maps"):
-        np.savez_compressed(folder / "maps.npz", **mp, coords=np.asarray(coordinates),
-                            pixel_indices=np.asarray([i for i, _, _ in entries]))
-        savemat(folder / "maps.mat", mp, do_compression=True, long_field_names=True)
+        exported_maps = {**mp, **spatial.export_arrays(calibration, entries), **count_arrays}
+        np.savez_compressed(folder / "maps.npz", **exported_maps)
+        savemat(folder / "maps.mat", exported_maps, do_compression=True, long_field_names=True)
     with timer.phase("export_metadata"):
         save_json(folder / "settings.json", state["settings"], scientific=True)
         save_json(folder / "hierarchy.json", state.get("hierarchy", {}), scientific=True)
+        save_json(folder / "spatial_calibration.json", spatial.export_metadata(calibration, entries))
+        save_json(folder / "counts.json", count_document)
         execution = state.get("execution", {})
         for stripe in execution.get("stripes", []):
             if stripe["status"] != "completed":
@@ -275,7 +368,8 @@ def finalize(job, state):
     temp = folder / "result.writing.zip"
     with timer.phase("archive"):
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as z:
-            for name in ("settings.json", "hierarchy.json", "maps.npz", "maps.mat"):
+            for name in ("settings.json", "hierarchy.json", "maps.npz", "maps.mat",
+                         "spatial_calibration.json", "counts.json"):
                 z.write(folder / name, name)
             for path in sorted((folder / "pixels").glob("*.json.gz")):
                 # Pixel files are already gzip-compressed; avoid compressing twice.
@@ -308,9 +402,33 @@ def execute(job, request, dataset=None):
     try:
         with timer.phase("prepare"):
             d = dataset if dataset is not None else get_dataset(request.dataset_id)
+            job["_counts_context"] = counts.context(d["cube"], d["energy"], d["info"])
+            job["spatial_calibration"] = copy.deepcopy(
+                d["info"].get("spatial_calibration") or spatial.from_metadata({}, d["cube"].shape)
+            )
             b = Backend(request.device, job["_cancel"].is_set)
         with threadpool_limits(limits=2):
-            if job["kind"] == "preprocess":
+            if job["kind"] == "tune":
+                with timer.phase("tune"):
+                    job["tuning_report"] = tuning.run(d,request,job_path(job),job["_cancel"].is_set,
+                        lambda done,total,msg: update_job(job,"tune",done,total,msg))
+            elif job["kind"] == "analysis":
+                from zest import analysis
+                source = FitPixels(get_job(request.source_job_id)) if request.source_job_id else None
+                def publish(cube,energy,context,meta):
+                    info=dict(d["info"],parent_id=d["id"],shape=list(cube.shape),
+                              name=d["info"]["name"]+" · "+request.operation,
+                              history=[*d["info"].get("history",[]),meta])
+                    if "spatial_calibration" in meta:
+                        info["spatial_calibration"]=meta["spatial_calibration"]
+                    if cube.shape[:2] != d["cube"].shape[:2]:
+                        info["import_counts"]=None
+                    return register_dataset(cube,energy,info,context)["id"]
+                with timer.phase("analysis"):
+                    report=analysis.run(d,request,job_path(job),source,dataset_context(d["id"]),b.check,
+                        lambda done,total,msg:update_job(job,"analysis",done,total,msg),publish)
+                job.update(analysis_report=report,output_dataset_id=report.get("output_dataset_id"))
+            elif job["kind"] == "preprocess":
                 with timer.phase("preprocess"):
                     cube, history = data.preprocess(
                         d["cube"],
@@ -328,7 +446,7 @@ def execute(job, request, dataset=None):
                 info["name"] = d["info"]["name"] + " · 已预处理"
                 info["parent_id"] = d["id"]
                 with timer.phase("dataset_save"):
-                    output = register_dataset(cube, d["energy"], info)
+                    output = register_dataset(cube, d["energy"], info, dataset_context(d["id"]) if not request.align else {k:v for k,v in dataset_context(d["id"]).items() if v.ndim==2})
                 job.update(
                     output_dataset_id=output["id"], gpu_operations=b.gpu_operations
                 )
@@ -367,6 +485,8 @@ def execute(job, request, dataset=None):
                         s = defaults(
                             {**request.settings, "run_stage2": request.stage == "both"}
                         )
+                    if job.get("resume_from"):
+                        state["resume_dir"] = str(job_path(get_job(job["resume_from"]))/"resume")
                     job["coords"] = coords
                     job["total_pixels"] = len(coords)
                     persist_job(job)
@@ -453,9 +573,10 @@ def execute(job, request, dataset=None):
             job["_state"] = {}
             job["_completed_indices"] = set()
             job["_timer"] = None
+            job.pop("_counts_context", None)
 
 
-def submit(kind, request, dataset=None):
+def submit(kind, request, dataset=None, resume_from=None):
     d = dataset if dataset is not None else get_dataset(request.dataset_id)
     if request.device == "gpu" and not CAPABILITIES.get("gpu"):
         raise HTTPException(400, CAPABILITIES.get("gpu_error") or "CUDA GPU 不可用")
@@ -478,6 +599,8 @@ def submit(kind, request, dataset=None):
             completed_pixels=0,
             events=[],
             request=request.model_dump(),
+            model_version="2.2.0", resume_from=resume_from,
+            save_resume=kind=="fit" and bool(request.settings.get("datacube_checkpoint_enabled", False)),
             _cancel=Event(),
             _state={},
         )
@@ -568,7 +691,7 @@ def config():
             defaults=defaults(),
             version=__version__,
             execution_modes=["stripes", "serial"],
-            parallel_workers=default_workers(capabilities.get("logical_cpus")),
+            parallel_workers=default_workers(capabilities.get("physical_cores") or capabilities.get("logical_cpus")),
             max_parallel_workers=MAX_WORKERS,
             logical_cpus=capabilities.get("logical_cpus", 1),
             stripe_count=0,
@@ -609,10 +732,10 @@ def import_path(body: ImportRequest):
 
 
 @app.post("/api/upload")
-async def upload(file: UploadFile = File(...)):
+async def upload(file: UploadFile = File(...), result: bool = False):
     suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in (".mat", ".npz"):
-        raise HTTPException(400, "请选择 MAT 或 NPZ 文件")
+    if suffix not in (".mat", ".npz", ".dm3") or (result and suffix != ".mat"):
+        raise HTTPException(400, "请选择 MAT、DM3 或 NPZ 数据，拟合结果请选择 MAT")
     dest = RUNTIME / "uploads" / (uuid.uuid4().hex + suffix)
     size = 0
     try:
@@ -625,6 +748,8 @@ async def upload(file: UploadFile = File(...)):
         # Heavy import runs outside the async event loop.
         from starlette.concurrency import run_in_threadpool
 
+        if result:
+            return await run_in_threadpool(import_result, dest, Path(file.filename).name)
         cube, e, info = await run_in_threadpool(data.load, dest)
         info.update(
             name=Path(file.filename or "upload").name,
@@ -685,9 +810,18 @@ def validate_settings(changes, energy):
                 f"{key}: 本版支持 auto / lsqlin / lsqnonneg / quadprog 的对应凸问题"
             )
     s = defaults(changes)
+    if s["adaptive_zlp_region_method"] not in ("legacy","fwhm"):
+        raise ValueError("请选择 fwhm 或 legacy 保护窗")
+    if s["web_model_version"] not in ("2.1.0","2.2.0"):
+        raise ValueError("未知模型版本")
+    for key in ("stage1_dynamic_weight_scale","stage2_dynamic_weight_scale","zlp_fwhm_guard_factor",
+                "zlp_fwhm_core_factor","stage1_initial_width_scale","stage1_be_soft_scale","stage1_em_step_scale",
+                "stage2_attention_span_scale","stage2_attention_start_scale",*(p["name"] for p in tuning.CATALOG if p["name"].endswith("_weight_ratio"))):
+        if not isinstance(s[key], (float,int)) or not np.isfinite(s[key]) or s[key]<=0:
+            raise ValueError(f"{key} 必须是有限正数")
     low, high = s["crop_range"]
     if (
-        not np.isfinite([low, high]).all()
+        np.isnan([low, high]).any()
         or low >= high
         or np.count_nonzero((energy >= low) & (energy <= high)) < 12
     ):
@@ -703,6 +837,199 @@ def validate_settings(changes, energy):
     ):
         raise ValueError("温度网格需要 3–1000 个正数")
     return s
+
+
+@app.post("/api/tuning/catalog")
+def tuning_catalog(settings: dict):
+    s = defaults(settings)
+    return [dict(p, value=s[p["name"]], inactive=tuning.inactive(p["name"],s)) for p in tuning.CATALOG]
+
+
+@app.post("/api/tuning/inventory")
+def tuning_inventory(settings:dict):
+    s=defaults(settings)
+    selected={p["name"]:p for p in tuning.CATALOG}
+    tips=json.loads((ROOT/"zest/settings_advice.json").read_text(encoding="utf-8"))
+    rows=[]
+    for name,value in s.items():
+        p=selected.get(name)
+        kind="可搜索" if p else "固定配置"
+        reason=tuning.inactive(name,s) if p else ""
+        advice=next(tip for keys,tip in tips if not keys or any(k in name for k in keys))
+        rows.append(dict(name=name,value=value,kind="依赖未启用" if reason else kind,
+                         group=p["group"] if p else "",reason=reason,advice=advice))
+    return clean_json(rows)
+
+
+@app.post("/api/tune")
+def tune(body: TuneRequest):
+    d = get_dataset(body.dataset_id)
+    s = validate_settings(body.settings,d["energy"])
+    selected = tuning.selection(body.parameters,s)
+    schedule(body.algorithm,[p["group"] for p in selected],body.max_evaluations)
+    if body.roi is not None:
+        pipeline.coordinates(d["cube"].shape,"roi",roi=body.roi)
+    if not min(s["stage2_T_grid"]) <= body.known_T_K <= max(s["stage2_T_grid"]):
+        raise ValueError("参考温度必须在温度扫描范围内")
+    return submit("tune",body,d)
+
+
+@app.get("/api/jobs/{uid}/tuning-diagnostics")
+def tuning_diagnostics(uid: str):
+    job = get_job(uid)
+    path = job_path(job)/"fit_snapshots.json"
+    if job["kind"] != "tune" or job["status"] != "completed" or not path.is_file():
+        raise ValueError("该任务没有已完成的参考谱诊断")
+    return FileResponse(path,media_type="application/json")
+
+
+@app.get("/api/jobs/{uid}/strategy")
+def job_strategy(uid: str):
+    job = get_job(uid)
+    path = job_path(job)/"strategy.json"
+    if job["kind"] != "tune" or job["status"] != "completed" or not path.is_file():
+        raise ValueError("这项任务没有可用策略")
+    return FileResponse(path,media_type="application/json")
+
+
+@app.post("/api/tuning/import")
+def import_strategy(file: UploadFile = File(...)):
+    payload = file.file.read(32*1024**2+1)
+    if len(payload)>32*1024**2:
+        raise ValueError("策略文件超过 32 MiB")
+    try:
+        if (file.filename or "").lower().endswith(".mat"):
+            obj = loadmat(BytesIO(payload),simplify_cells=True,variable_names=["strategy","tuned_settings"])
+            obj = obj.get("strategy",dict(settings=obj.get("tuned_settings")))
+        else:
+            obj = json.loads(payload.decode("utf-8-sig"))
+        raw = obj["settings"]
+        if not isinstance(raw,dict):
+            raise ValueError
+    except (TypeError,ValueError,KeyError,OSError,NotImplementedError) as exc:
+        raise ValueError("请导入 strategy.json 或 fit_strategy.mat") from exc
+    allowed = defaults()
+    selected = {k:v for k,v in raw.items() if k in allowed and k not in
+                ("run_stage2","initial_theta","stage1_hierarchy_context","web_model_version")}
+    if not selected:
+        raise ValueError("策略没有可应用的模型参数")
+    if isinstance(selected.get("stage1_rounds"),dict):
+        selected["stage1_rounds"]=[selected["stage1_rounds"]]
+    return clean_json(dict(schema="eels-fit-strategy-v1", settings=selected,
+                           parameter_names=np.atleast_1d(obj.get("parameter_names",[]))))
+
+
+def import_result(path, name):
+    from zest.result_mat import read
+    cube,energy,pairs,mp=read(path)
+    info=dict(name=name,source="MATLAB 拟合结果",shape=list(cube.shape),history=[],
+              spatial_calibration=spatial.from_metadata({},cube.shape))
+    d=register_dataset(cube,energy,info)
+    uid=uuid.uuid4().hex[:12]
+    has_second=any(r.get("stage2",{}).get("status")=="ok" for _,r in pairs)
+    settings=pairs[0][1].get("settings",{})
+    record=dict(id=uid,kind="fit",dataset_id=d["id"],device="cpu",status="completed",phase="completed",
+                imported_result=True,message="已载入 MATLAB 拟合结果",events=[],created_at=time.time(),elapsed_seconds=0,
+                done=len(pairs),total=len(pairs),coords=[p for p,_ in pairs],completed_pixels=len(pairs),
+                total_pixels=len(pairs),request=dict(stage="both" if has_second else "stage1",settings={}),
+                map_names=list(mp),_state={},_cancel=Event())
+    folder=job_path(record)
+    folder.mkdir(parents=True)
+    for i,(_,r) in enumerate(pairs):
+        save_pixel(folder/"pixels"/f"{i:06d}.json.gz",r)
+    np.savez_compressed(folder/"maps.npz",**mp)
+    save_json(folder/"settings.json",settings,scientific=True)
+    persist_job(record)
+    with GUARD:
+        JOBS[uid]=record
+    return dict(dataset=public_dataset(d),job=public_job(record))
+
+
+@app.post("/api/analysis")
+def analyze(body: AnalysisRequest):
+    from zest.analysis import region
+    d=get_dataset(body.dataset_id)
+    region(d["cube"].shape,body.roi)
+    if not np.all(np.isfinite(body.window)) or body.window[0]>=body.window[1]:
+        raise ValueError("能窗须为递增的两个有限能量值")
+    if body.source_job_id:
+        source=get_job(body.source_job_id)
+        if source["kind"]!="fit" or source["dataset_id"]!=d["id"] or source["status"] in ("queued","running"):
+            raise ValueError("请选择当前数据集已保存的拟合任务")
+    return submit("analysis",body,d)
+
+
+@app.get("/api/jobs/{uid}/analysis")
+def analysis_view(uid: str, plot: int | None = None):
+    folder=job_path(get_job(uid))
+    path=folder/"analysis.json"
+    if not path.exists():
+        raise HTTPException(404,"分析结果尚未生成")
+    meta=json.loads(path.read_text(encoding="utf-8"))
+    if plot is None:
+        return meta
+    if not 0<=plot<len(meta["plots"]):
+        raise ValueError("未知图层")
+    item=meta["plots"][plot]
+    with np.load(folder/"analysis.npz",allow_pickle=False) as values:
+        trace={k:values[item[k]] for k in ("x","y") if k in item}
+        if item["kind"]=="map":
+            a=values[item["key"]]; j=item.get("component")
+            trace["z"]=a if j is None else a[:,:,j]
+    return clean_json(dict(item,**{"values":trace}))
+
+
+@app.get("/api/jobs/{uid}/figure")
+def native_figure(uid:str,plot:int,format:Literal["fig","tiff"]="fig"):
+    import shutil
+    import subprocess
+    import tempfile
+    folder=job_path(get_job(uid))
+    path=folder/"analysis.json"
+    if not path.is_file(): raise HTTPException(404,"分析结果尚未生成")
+    specs=json.loads(path.read_text(encoding="utf-8"))["plots"]
+    if not 0<=plot<len(specs): raise ValueError("请选择图层")
+    matlab=shutil.which("matlab")
+    if not matlab: raise ValueError("本机未检测到 MATLAB。结果包附有 render_analysis_figure.m，可在 MATLAB 上生成图件。")
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        output=Path(tmp)/("plot."+format)
+        env=dict(os.environ,ZEST_FIG_DIR=str(folder),ZEST_FIG_OUT=str(output),ZEST_FIG_IDX=str(plot+1),ZEST_FIG_FMT=format)
+        call="render_analysis_figure(getenv('ZEST_FIG_DIR'),str2double(getenv('ZEST_FIG_IDX')),getenv('ZEST_FIG_FMT'),getenv('ZEST_FIG_OUT'))"
+        try:
+            subprocess.run([matlab,"-batch",call],cwd=ROOT/"tools",env=env,timeout=180,check=True,
+                           capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        except (subprocess.SubprocessError,OSError) as exc:
+            raise ValueError("MATLAB 导出失败。结果包内的绘图脚本支持本地重新生成。") from exc
+        payload=output.read_bytes()
+    return Response(payload,media_type="application/octet-stream",
+                    headers={"Content-Disposition":f'attachment; filename="plot-{plot+1}.{format}"'})
+
+
+@app.get("/api/jobs/{uid}/layer")
+def analysis_layer(uid:str,plot:int):
+    import tifffile
+    folder=job_path(get_job(uid))
+    path=folder/"analysis.json"
+    if not path.is_file(): raise HTTPException(404,"分析结果尚未生成")
+    specs=json.loads(path.read_text(encoding="utf-8"))["plots"]
+    if not 0<=plot<len(specs) or specs[plot]["kind"]!="map": raise ValueError("请选择数值图层")
+    item=specs[plot]
+    with np.load(folder/"analysis.npz",allow_pickle=False) as arrays:
+        image=arrays[item["key"]]; component=item.get("component")
+        if component is not None: image=image[:,:,component]
+        stream=BytesIO()
+        tifffile.imwrite(stream,np.asarray(image,dtype=np.float64),photometric="minisblack")
+    return Response(stream.getvalue(),media_type="image/tiff",
+                    headers={"Content-Disposition":f'attachment; filename="layer-{plot+1}.tif"'})
+
+
+@app.get("/api/jobs/{uid}/rl")
+def rl_diagnostic(uid:str,y:int,x:int):
+    path=job_path(get_job(uid))/f"rl_{y}_{x}.npz"
+    if not path.is_file():
+        raise HTTPException(404,"该位置没有 RL 诊断记录")
+    with np.load(path,allow_pickle=False) as values:
+        return clean_json(dict(values))
 
 
 @app.post("/api/fit")
@@ -722,9 +1049,31 @@ def fit(body: FitRequest):
             raise ValueError("Stage 1 任务来自其他数据集")
         if old["status"] not in ("completed", "completed_with_errors"):
             raise ValueError("请等待 Stage 1 任务完成")
+        source_settings = defaults(old["request"].get("settings",{}))
+        if not old.get("model_version"):
+            path = job_path(old)/"settings.json"
+            if path.exists():
+                source_settings = defaults(restore(json.loads(path.read_text(encoding="utf-8"))))
+        changed = [key for key,value in body.settings.items() if not key.startswith("stage2_")
+                   and key not in ("run_stage2","datacube_checkpoint_enabled","datacube_resume_checkpoint")
+                   and clean_json(source_settings.get(key)) != clean_json(value)]
+        if changed:
+            raise ValueError("Stage 1 参数已变更，请重新运行 Stage 1：" + ", ".join(changed))
         if old.get("request", {}).get("stage") != "stage1":
             raise ValueError("请选一个仅运行 Stage 1 的源任务")
     return submit("fit", body, d)
+
+
+@app.post("/api/jobs/{uid}/resume")
+def resume_fit(uid: str):
+    old = get_job(uid)
+    if old["kind"] != "fit" or old["status"] not in ("interrupted","cancelled","failed"):
+        raise ValueError("请选择已中断、取消或失败的拟合任务")
+    folder = job_path(old)/"resume"
+    if not old.get("save_resume") or not any(folder.glob("*/*.json.gz")):
+        raise ValueError("该任务没有保存可恢复的检查点")
+    # Reuse the immutable dataset, algorithm, coordinates and block layout.
+    return submit("fit",FitRequest(**old["request"]),resume_from=uid)
 
 
 @app.get("/api/jobs")
@@ -758,7 +1107,9 @@ def job_maps(uid: str):
     path = job_path(j) / "maps.npz"
     if path.exists():
         with np.load(path, allow_pickle=False) as f:
-            return clean_json({k: f[k] for k in f.files if k not in ("coords", "pixel_indices")})
+            return clean_json({k: f[k] for k in f.files
+                               if k not in ("coords", "pixel_indices")
+                               and not k.startswith(("spatial_", "counts_"))})
     entries = completed_entries(state)
     if entries:
         return clean_json(
@@ -785,6 +1136,9 @@ def job_pixel(uid: str, y: int, x: int):
     return clean_json(
         dict(
             available=True,
+            spatial_position=r.get("spatial_position"),
+            total_counts=r.get("total_counts"),
+            count_info=r.get("count_info"),
             energy=r["ene_corrected"],
             raw=r["raw_data_norm"],
             model=r["fitted_spectrum_norm"],

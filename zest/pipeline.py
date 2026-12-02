@@ -46,6 +46,7 @@ def run(
     grid_rows=1,
     grid_columns=1,
 ):
+    from .resume import read
     if execution_mode == "stripes" and len(coords) > 1:
         from .parallel_pipeline import run as parallel_run
 
@@ -109,13 +110,17 @@ def run(
                 stage1_zlp_gain_asym_shape_prior_enabled=False,
                 stage1_hierarchy_context={},
             )
-        previous = None
+        from .parallel import adjacent_source
+        seeds = {}
+        previous_point = None
         for i, (y, x) in enumerate(coords):
             with timer.phase("stage1"):
                 backend.check()
                 notify("stage1", i, n, f"Stage 1 · 像素 ({y + 1}, {x + 1}) · {i + 1}/{n}")
-                r = None
-                for attempt in range(1 + int(s["datacube_fit_retries"])):
+                r = read(state.get("resume_dir"), "stage1", i)
+                source = adjacent_source((y,x),previous_point,seeds)
+                attempts = 0 if r is not None else 1 + int(s["datacube_fit_retries"])
+                for attempt in range(attempts):
                     ps = dict(fs)
                     if attempt and s["datacube_retry_with_strict_nnls"]:
                         ps["nonlinear_inner_solver"] = "lsqnonneg"
@@ -125,14 +130,15 @@ def run(
                             cube[y, x],
                             ps,
                             backend,
-                            previous=previous
-                            if attempt == 0 and s["datacube_use_warm_start"]
-                            else None,
+                            previous=seeds.get(source) if attempt == 0 else None,
                             progress=lambda msg: notify(
                                 "stage1", i, n, f"({y + 1}, {x + 1}) · {msg}"
                             ),
                         )
                         r["fit_attempts"] = attempt + 1
+                        used=source is not None and attempt==0
+                        r["execution"]=dict(mode="serial",full_initialization=not used,
+                                            warm_start_from=[v+1 for v in source] if used else None)
                         break
                     except Cancelled:
                         raise
@@ -141,14 +147,15 @@ def run(
                 r.update(
                     pixel_y=y + 1, pixel_x=x + 1, pixel_index=y + x * cube.shape[0] + 1
                 )
-                if "error" not in r:
-                    previous = r["theta"]
+                if "error" not in r and s["datacube_use_warm_start"] and np.isfinite(r["theta"]).all():
+                    seeds[(y,x)]=r["theta"]
+                previous_point=(y,x)
                 results.append(r)
                 interim(i, r)
             if requested_stage2 and not active and "error" not in r:
                 with timer.phase("stage2"):
                     try:
-                        results[i] = stage2.promote(
+                        results[i] = read(state.get("resume_dir"), "stage2", i) or stage2.promote(
                             r,
                             r["settings"],
                             backend,
@@ -191,7 +198,7 @@ def run(
                 ps.update({k: v for k, v in s.items() if k.startswith("stage2_")})
                 y, x = coords[i]
                 try:
-                    results[i] = stage2.promote(
+                    results[i] = read(state.get("resume_dir"), "stage2", i) or stage2.promote(
                         r,
                         ps,
                         backend,

@@ -24,9 +24,17 @@ AUTO_BLOCKS_PER_WORKER = 3
 AUTO_BLOCKS_OFFSET = 4
 
 
-def default_workers(logical_cpus=None):
-    threads = logical_cpus if logical_cpus is not None else (os.cpu_count() or 1)
-    return min(MAX_WORKERS, max(1, threads - 2))
+def default_workers(available_cores=None):
+    capacity = available_cores or os.cpu_count() or 1
+    return max(1, min(8, capacity))
+
+
+def adjacent_source(point, previous, seeds):
+    y,x=point
+    neighbours=((y-1,x),(y,x-1),(y+1,x),(y,x+1))
+    if previous in neighbours and previous in seeds:
+        return previous
+    return next((p for p in neighbours if p in seeds),None)
 
 
 def scheduling_options(workers, stripe_count):
@@ -82,7 +90,8 @@ def _emit(kind, **values):
 
 def _fit_stripe(stripe, coords, settings):
     b = _WORKER["backend"]
-    previous, previous_point = None, None
+    seeds = {}
+    previous_point = None
     stripe_id = stripe["id"]
     stripe_started = time.perf_counter()
     _emit("stripe_started", stripe=stripe_id)
@@ -90,15 +99,18 @@ def _fit_stripe(stripe, coords, settings):
         b.check()
         y, x = coords[i]
         point = (y, x)
-        # With a sparse selection or a failed predecessor, restart locally.
-        adjacent = previous_point is not None and sum(
-            abs(a - c) for a, c in zip(point, previous_point)
-        ) == 1
-        seed = previous if adjacent and settings["datacube_use_warm_start"] else None
+        # Prefer the snake predecessor. At a gap or failed fit an already fitted
+        # four-neighbour in this block is equally close in pixel coordinates.
+        source = adjacent_source(point, previous_point, seeds)
+        seed = seeds.get(source) if settings["datacube_use_warm_start"] else None
         _emit("progress", stripe=stripe_id, index=i, point=point, message="开始拟合")
         started = time.perf_counter()
+        from .resume import read
+        cached = read(stripe.get("resume_dir"), "stage1", i)
         used_seed = False
-        for attempt in range(1 + int(settings["datacube_fit_retries"])):
+        prior_execution = cached.get("execution", {}) if cached is not None else {}
+        r = cached
+        for attempt in range(0 if cached is not None else 1 + int(settings["datacube_fit_retries"])):
             ps = dict(settings)
             if attempt and settings["datacube_retry_with_strict_nnls"]:
                 ps["nonlinear_inner_solver"] = "lsqnonneg"
@@ -129,14 +141,16 @@ def _fit_stripe(stripe, coords, settings):
                 mode="stripes", stripe_id=stripe_id + 1, worker_pid=os.getpid(),
                 partition_mode=stripe.get("mode", "vertical"),
                 stripe_step=step + 1,
-                warm_start_from=[v + 1 for v in previous_point] if used_seed else None,
+                warm_start_from=[v + 1 for v in source] if used_seed else None,
                 full_initialization=not used_seed,
             ),
         )
-        if "error" not in r:
-            previous, previous_point = r["theta"], point
-        else:
-            previous, previous_point = None, None
+        if cached is not None:
+            r["execution"].update(resumed=True, warm_start_from=prior_execution.get("warm_start_from"),
+                                  full_initialization=prior_execution.get("full_initialization",True))
+        if "error" not in r and settings["datacube_use_warm_start"] and np.isfinite(r["theta"]).all():
+            seeds[point] = r["theta"]
+        previous_point = point
         _emit("pixel", stripe=stripe_id, index=i, point=point, result=r,
               elapsed_seconds=time.perf_counter() - started)
     _emit("stripe_done", stripe=stripe_id,

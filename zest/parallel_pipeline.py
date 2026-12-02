@@ -23,7 +23,11 @@ def run(cube, energy, coords, settings, backend, state, progress=None,
     workers, target_stripes = scheduling_options(workers, stripe_count)
     stripes = ([] if stage2_only else
                partition_blocks(coords, target_stripes, partition_mode, grid_rows, grid_columns))
-    count = min(workers, n)
+    if state.get("resume_dir"):
+        for stripe in stripes:
+            stripe["resume_dir"] = state["resume_dir"]
+    later_parallel = stage2_only or s["run_stage2"] or (s["stage1_hierarchical_enabled"] and n >= 8)
+    count = min(workers, n if later_parallel else len(stripes))
     owns_timer = timer is None
     timer = timer or PhaseTimer()
     started = time.perf_counter()
@@ -157,6 +161,12 @@ def run(cube, energy, coords, settings, backend, state, progress=None,
             def tasks():
                 for i, r in enumerate(results):
                     if "error" in r:
+                        continue
+                    from .resume import read
+                    cached = read(state.get("resume_dir"),"stage2",i)
+                    if cached is not None:
+                        results[i] = cached
+                        save(i,cached)
                         continue
                     ps = dict(r["settings"], run_stage2=True)
                     ps.update({k: v for k, v in s.items() if k.startswith("stage2_")})

@@ -58,6 +58,8 @@ def build(shape, coords, results, settings, hierarchy=None):
         T_valid_mask=np.zeros(shape, bool),
         T_inferred_mask=np.zeros(shape, bool),
     )
+    for key in ("guard_start","guard_fraction","core_width"):
+        m[key]=np.full(shape,np.nan)
     att, signal = np.zeros((*shape, nbins)), np.zeros((*shape, nbins))
     low, high = min(s["stage2_T_grid"]), max(s["stage2_T_grid"])
     for point, r in zip(coords, results):
@@ -67,6 +69,13 @@ def build(shape, coords, results, settings, hierarchy=None):
         m["fit_status"][point] = 1
         for key in mapping:
             m[key][point] = r["metrics"].get(key, np.nan)
+        settings_pixel=r.get("settings",{})
+        if "zlp_signal_guard_start_meV" in settings_pixel and "ene_corrected" in r and "zlp_only" in r:
+            a=abs(np.asarray(r["ene_corrected"]));lo=settings_pixel["zlp_signal_guard_start_meV"]
+            keep=(a>=lo)&(a<=settings_pixel["zlp_signal_guard_end_meV"])
+            m["guard_start"][point]=lo
+            m["guard_fraction"][point]=np.nansum(np.maximum(0,r["zlp_only"])[keep])/max(np.nansum(np.maximum(0,r["fitted_spectrum"])[keep]),EPS)
+            m["core_width"][point]=settings_pixel["core_downweight_width"]
         st = r.get("stage2", {})
         if st.get("status") != "ok":
             continue
@@ -101,15 +110,19 @@ def build(shape, coords, results, settings, hierarchy=None):
         ("cluster_membership_map", "membership"),
         ("zlp_interface_score_map", "interface"),
         ("template_deviation_map", "template_deviation"),
+        ("zlp_spatial_loss_map","zlp_spatial_loss"), ("zlp_interface_mask","zlp_sharp_interface"),
     ]:
         if name in h:
             m[target] = h[name]
+    from .neighbour_maps import evaluate
+    m.update(evaluate(m,att,signal,s))
     valid = m["T_valid_mask"]
     m["T_valid"][valid] = m["T_raw"][valid]
     m["T_joint"][valid] = m["T_raw"][valid]
     m["T_joint_uncertainty"][valid] = m["T_uncertainty"][valid]
     if not s["stage2_spatial_map_enabled"]:
         m["T_joint"] = m["T_raw"].copy()
+        m["T_spatial_refined"]=m["T_joint"].copy()
         return m
     if np.any(valid) and s["stage2_zlp_guided_inference_enabled"]:
         lookup = {p: i for i, p in enumerate(coords)}
@@ -159,4 +172,5 @@ def build(shape, coords, results, settings, hierarchy=None):
                 np.hypot(u, spread) if np.isfinite(u) else spread
             )
     m["T_joint_shift"] = m["T_joint"] - m["T_raw"]
+    m["T_spatial_refined"]=m["T_joint"].copy()
     return m

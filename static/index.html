@@ -4,18 +4,20 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light"><title>EELS-ZEST Parallel · 光谱工作台</title>
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=1.1.0">
+  <link rel="stylesheet" href="/static/style.css?v=2.0.0">
   <script defer src="/static/vendor/plotly.min.js"></script>
-  <script defer src="/static/app.js?v=1.1.0"></script>
+  <script defer src="/static/png.js?v=2.0.0"></script>
+  <script defer src="/static/app.js?v=2.0.0"></script>
+  <script defer src="/static/tuning.js?v=2.0.0"></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/" aria-label="EELS-ZEST 首页"><img src="/static/mark.svg" alt=""><span>EELS-ZEST<small>SPECTROSCOPY WORKBENCH</small></span></a>
-    <div class="top-right"><span class="version">CPU 并行版 · 1.1.0</span><span id="connection" class="status"><i></i>连接中</span></div>
+    <div class="top-right"><a class="btn secondary" id="analysis-tools" href="/static/analysis.html">光谱分析工具</a><span class="version">CPU 并行版 · 2.0.0</span><span id="connection" class="status"><i></i>连接中</span></div>
   </header>
   <main>
     <div class="workflow-toolbar">
-      <nav class="steps" aria-label="分析流程"><button data-scroll="data-card"><b>01</b><span>数据与预处理<small>MAT / NPZ · ZLP · PCA</small></span></button><span class="step-arrow">→</span><button data-scroll="fit-card"><b>02</b><span>两阶段拟合<small>Pearson · Sparse modes</small></span></button><span class="step-arrow">→</span><button data-scroll="spectrum-card"><b>03</b><span>诊断与测温<small>Spectra · Maps · Export</small></span></button></nav>
+      <nav class="steps" aria-label="分析流程"><button data-scroll="data-card"><b>01</b><span>数据与预处理<small>MAT / NPZ / DM3 · ZLP · PCA</small></span></button><span class="step-arrow">→</span><button data-scroll="fit-card"><b>02</b><span>两阶段拟合<small>Pearson · Sparse modes</small></span></button><span class="step-arrow">→</span><button data-scroll="spectrum-card"><b>03</b><span>诊断与测温<small>Spectra · Maps · Export</small></span></button></nav>
       <button class="btn secondary" id="open-import"><span class="plus">＋</span> 导入数据</button>
     </div>
     <div id="notice" class="notice hidden" role="status"><span></span><button aria-label="关闭提示">×</button></div>
@@ -31,19 +33,39 @@
           <div class="card-head"><div><p class="eyebrow">SPATIAL VIEW</p><h2>光谱图像 <span class="pill" id="dataset-pill">未载入</span></h2></div><select id="map-select" aria-label="显示的空间图"><option value="intensity">积分强度</option></select></div>
           <div class="image-body"><div class="plot-frame heatmap-frame"><div id="heatmap"></div><div class="empty-overlay" id="map-empty"><div class="empty-grid">▦</div><strong>从一份光谱图像开始</strong><p>支持原版 EELS 类对象 MAT 文件<br>或包含 data / ene 的 MAT、NPZ</p><button class="btn primary" id="load-reference">载入参考数据</button><span class="micro">所有计算与数据均保留在本机</span></div></div>
             <div class="selection-panel"><p class="eyebrow">SELECTED PIXEL</p><h3 id="selected-label">Y 01 / X 01</h3><p>点击热图选择像素，查看对应光谱与拟合结果。</p><div class="coordinate-inputs"><label>Y<input id="pixel-y" type="number" min="1" value="1"></label><label>X<input id="pixel-x" type="number" min="1" value="1"></label></div><button class="btn secondary wide" id="jump-pixel">定位像素</button><div class="selection-divider"></div><div class="mini-stat"><span>温度</span><b id="pixel-temp">— <small>K</small></b></div><div class="mini-stat"><span>扫描谷宽</span><b id="pixel-unc">— <small>K</small></b></div><div class="mini-stat"><span>拟合 R²</span><b id="pixel-r2">—</b></div><div class="mini-stat"><span>可靠度</span><b id="pixel-rel">—</b></div><p id="pixel-result-note" class="micro">选中像素尚无拟合结果</p></div>
-          </div><div class="card-foot"><span class="dot blue"></span><span id="map-caption">积分强度 · 点击选点 · 滚轮缩放</span><span class="right-tag">坐标从 1 开始</span></div>
+          </div><div class="card-foot"><span class="dot blue"></span><span id="map-caption">积分强度 · 点击选点 · 滚轮缩放</span><span class="right-tag">坐标从 1 开始</span><button type="button" id="download-map" class="text-btn" disabled>导出 PNG</button></div>
         </section>
         <section class="card" id="spectrum-card">
           <div class="card-head"><div><p class="eyebrow">SPECTRAL DIAGNOSTICS</p><h2>像素光谱</h2></div><div class="segmented" id="scale-switch"><button class="active" data-scale="linear">线性</button><button data-scale="log">对数</button></div></div>
           <div class="tabs" id="plot-tabs"><button class="active" data-view="spectrum">谱线分解</button><button data-view="residual">残差</button><button data-view="modes">振动模态</button><button data-view="temperature">温度扫描</button><button data-view="attention">Attention</button></div>
-          <div id="spectrum" class="spectrum-plot"></div><div class="card-foot"><span id="spectrum-caption">导入数据后显示原始光谱</span><button id="download-plot" class="text-btn">导出图像 ↗</button></div>
+          <div id="spectrum" class="spectrum-plot"></div><div class="card-foot"><span id="spectrum-caption">导入数据后显示原始光谱</span><button id="download-plot" class="text-btn" type="button" disabled>导出 PNG</button></div>
         </section>
         <section class="card jobs-card"><div class="card-head"><div><p class="eyebrow">LOCAL RUNS</p><h2>计算记录</h2></div><button class="text-btn" id="refresh-jobs">刷新 ↻</button></div><div id="jobs-list" class="jobs-list"><div class="muted padded">运行结果将保存在这里。</div></div></section>
       </div>
       <aside class="controls-column">
-        <section class="card controls" id="data-card"><div class="section-number">01</div><h2>数据与预处理</h2><label class="field-label" for="dataset-select">当前数据</label><select id="dataset-select"><option value="">尚未载入数据</option></select><p class="file-info" id="file-info">导入 .mat / .npz 文件开始分析</p><div class="history-chips" id="preprocess-history"></div>
+        <section class="card controls" id="data-card"><div class="section-number">01</div><h2>数据与预处理</h2><label class="field-label" for="dataset-select">当前数据</label><select id="dataset-select"><option value="">尚未载入数据</option></select><p class="file-info" id="file-info">导入 MAT、NPZ 或 DM3 文件开始分析</p><div class="history-chips" id="preprocess-history"></div>
           <div class="divider"></div><label class="check-row"><input type="checkbox" id="align" checked><span>ZLP 对齐<small>零损峰定位与线性插值</small></span></label><div class="form-row"><label>SVD/PCA rank<input id="svd-rank" type="number" min="0" max="512" value="12"></label><label>谱线平滑窗口<input id="smooth-points" type="number" min="1" max="101" value="1"></label></div><p class="micro">rank 0 跳过降噪；窗口 1 保留原谱线。</p><button class="btn secondary wide" id="preprocess">应用预处理</button>
         </section>
+        <section class="card controls" id="tuner-card"><details><summary><strong>参考温度调参 · v2.2</strong></summary>
+          <label class="field-label">已知参考温度 / K<input type="number" id="known-t" step="any" min="0" placeholder="实验参考温度"></label>
+          <div class="form-row"><label>训练点<input type="number" id="tune-train" min="1" value="32"></label><label>留出点<input type="number" id="tune-heldout" min="0" value="8"></label></div>
+          <label class="field-label">搜索算法<select id="tune-algorithm"><option value="grouped_sa">分组 + 联合模拟退火</option><option value="grouped_pso">分组 + 联合粒子群</option><option value="pso">联合粒子群</option><option value="hybrid">代理模型 + 粒子群 + 局部细化</option><option value="gp">局部高斯过程</option></select></label>
+          <div class="form-row"><label>候选预算（含基线）<input type="number" id="tune-budget" min="1" max="2000" value="500"></label><label>残差比上限<input type="number" id="tune-ratio" min="1" step="any" value="2"></label></div>
+          <div class="form-row"><label>并行参考谱数<input type="number" id="tune-workers" min="1" max="61" value="8"></label><label>采样种子<input type="number" id="tune-seed" min="0" value="2206"></label></div>
+          <details><summary>完整配置与上游参数说明</summary><button type="button" class="btn secondary" id="inventory-open">读取当前配置</button><input type="search" id="inventory-filter" placeholder="筛选配置名称或类别"><div id="inventory-rows" style="max-height:300px;overflow:auto;overflow-wrap:anywhere"></div></details>
+          <label class="field-label">参数筛选<input type="search" id="tune-filter" placeholder="参数名或分组"></label>
+          <button type="button" class="text-btn" id="tune-load">按当前模型刷新参数目录</button>
+          <div id="tune-parameters" style="max-height:16rem;overflow:auto"></div>
+          <p class="micro">从当前数据或所选矩形 ROI 抽样。所有选点应具有同一已知温度；留出点仅用于验证。</p>
+          <button type="button" class="btn primary wide" id="tune-run">开始参考调参</button>
+          <div id="tune-outcome" aria-live="polite"></div>
+          <button type="button" class="text-btn" id="tune-diagnostics">查看基线与最优策略的参考谱诊断</button>
+          <div id="tune-plot"></div><button type="button" id="download-tuning" class="text-btn" hidden>导出诊断 PNG</button>
+          <button type="button" class="btn secondary wide" id="tune-use-job">预览选中记录的策略</button>
+          <label class="field-label">导入策略 MAT / JSON<input type="file" id="strategy-file" accept=".mat,.json"></label>
+          <p id="strategy-status" class="micro" aria-live="polite">当前使用表单参数。</p>
+          <button type="button" class="btn secondary wide" id="strategy-apply" disabled>应用到 Stage 1 / Stage 2</button>
+        </details></section>
         <section class="card controls" id="fit-card"><div class="section-number">02</div><h2>拟合设置</h2><label class="field-label" for="backend">计算后端</label><select id="backend"><option value="cpu">CPU · NumPy / SciPy</option><option value="gpu" disabled>GPU · CUDA 混合计算</option></select><p class="micro" id="backend-note">CPU 双精度求解；支持分块并行和串行对照。</p>
           <label class="field-label" for="execution-mode">执行模式</label><select id="execution-mode"><option value="stripes">分块并行 · 动态领取</option><option value="serial">串行对照 · 原列优先顺序</option></select>
           <div id="parallel-options">
@@ -51,8 +73,9 @@
             <label class="field-label" for="partition-mode">分块方式</label><select id="partition-mode"><option value="balanced">像素均分 · 相邻蛇形路径（推荐）</option><option value="vertical">竖向条带 · 按 X 列切分</option><option value="horizontal">横向条带 · 按 Y 行切分</option><option value="grid">二维网格 · 手动指定行 × 列</option></select>
             <label id="block-count-field" class="field-label" for="stripe-count">总块数 · 0 自动<input id="stripe-count" type="number" min="0" max="10000" step="1" value="0"></label>
             <div id="grid-fields" class="form-row hidden"><label for="grid-rows">沿 Y 分成几行<input id="grid-rows" type="number" min="1" max="10000" step="1" value="1"></label><label for="grid-columns">沿 X 分成几列<input id="grid-columns" type="number" min="1" max="10000" step="1" value="1"></label></div>
-            <p class="micro" id="parallel-hint">默认并行数 = 逻辑线程数 − 2；自动块数 = max(1, 3 × 进程数 − 4)。</p>
-          </div><p class="micro" id="execution-note">块内相邻热启动；全图空间拟合保留跨块邻域。空闲进程自动领取下一块。</p><label class="field-label" for="fit-stage">计算阶段</label><select id="fit-stage"><option value="both">Stage 1 + Stage 2 · 分解与测温</option><option value="stage1">仅 Stage 1 · ZLP 与振动分解</option><option value="stage2">继续选中记录的 Stage 2</option></select><label class="field-label" for="scope">计算范围</label><select id="scope"><option value="pixel">当前像素</option><option value="roi">矩形区域 ROI</option><option value="all">整个光谱图像</option></select><div id="roi-fields" class="hidden"><div class="form-row"><label>Y 起<input id="roi-y0" type="number" min="1" value="1"></label><label>Y 止<input id="roi-y1" type="number" min="1" value="4"></label></div><div class="form-row"><label>X 起<input id="roi-x0" type="number" min="1" value="1"></label><label>X 止<input id="roi-x1" type="number" min="1" value="4"></label></div></div><label class="field-label">能量裁剪范围 / meV</label><div class="range-inputs"><input type="number" id="crop-min" value="-250" aria-label="裁剪下限"><span>—</span><input type="number" id="crop-max" value="250" aria-label="裁剪上限"></div>
+            <p class="micro" id="parallel-hint">默认并行数 = 按可用核心数，最多 8；自动块数 = max(1, 3 × 进程数 − 4)。</p>
+          </div><p class="micro" id="execution-note">块内相邻热启动；全图空间拟合保留跨块邻域。空闲进程自动领取下一块。</p><label class="check-row"><input id="save-resume" type="checkbox"><span>保存可续算检查点</span></label><button type="button" class="btn secondary wide" id="resume-fit" hidden>按原参数继续选中的中断任务</button>
+          <label class="check-row"><input id="pixel-warm" type="checkbox" checked><span>相邻像素热启动</span></label><label class="field-label" for="fit-stage">计算阶段</label><select id="fit-stage"><option value="both">Stage 1 + Stage 2 · 分解与测温</option><option value="stage1">仅 Stage 1 · ZLP 与振动分解</option><option value="stage2">继续选中记录的 Stage 2</option></select><label class="field-label" for="scope">计算范围</label><select id="scope"><option value="pixel">当前像素</option><option value="roi">矩形区域 ROI</option><option value="all">整个光谱图像</option></select><div id="roi-fields" class="hidden"><div class="form-row"><label>Y 起<input id="roi-y0" type="number" min="1" value="1"></label><label>Y 止<input id="roi-y1" type="number" min="1" value="4"></label></div><div class="form-row"><label>X 起<input id="roi-x0" type="number" min="1" value="1"></label><label>X 止<input id="roi-x1" type="number" min="1" value="4"></label></div></div><label class="field-label">能量裁剪范围 / meV</label><div class="range-inputs"><input type="number" id="crop-min" value="-250" aria-label="裁剪下限"><span>—</span><input type="number" id="crop-max" value="250" aria-label="裁剪上限"></div>
           <details class="advanced"><summary>模型与高级参数<span>＋</span></summary><label class="field-label" for="model-type">零损峰模型</label><select id="model-type"><option value="pearson">非对称 Pearson VII</option><option value="pvoigt">非对称 Pseudo-Voigt</option></select><label class="field-label" for="profile">原版迭代方案</label><select id="profile"><option value="v20_fast">默认 · v2.0 两轮方案</option><option value="full">完整 · 三轮方案</option></select><label class="check-row"><input id="hierarchy" type="checkbox" checked><span>聚类模板与空间 ZLP 约束</span></label><label class="check-row"><input id="calibration" type="checkbox" checked><span>原版稀疏模态网格标定</span></label><label class="field-label">温度扫描 / K</label><div class="form-row three"><label>下限<input id="temp-min" type="number" value="80" min="1"></label><label>上限<input id="temp-max" type="number" value="1500" min="1"></label><label>步长<input id="temp-step" type="number" value="20" min="1"></label></div><label class="field-label" for="advanced-json">其他原版参数（JSON）</label><textarea id="advanced-json" rows="4" spellcheck="false" placeholder='{"lambda_pm_l2": 0.0001}'>{}</textarea><p class="micro">保持默认值即可复现迁移的算法配置。</p></details>
           <button class="btn primary wide run-btn" id="run-fit"><span>▶</span> 开始计算</button><p class="run-estimate" id="run-estimate">计算当前选中的 1 个像素</p>
         </section>
@@ -60,6 +83,6 @@
       </aside>
     </div>
   </main>
-  <dialog id="import-dialog"><form id="import-form"><div class="dialog-head"><div><p class="eyebrow">LOAD SPECTRAL DATA</p><h2>导入光谱数据</h2></div><button type="button" class="icon-btn" id="close-import" aria-label="关闭导入窗口">×</button></div><p class="muted">读取本地路径，或从电脑中选择文件。</p><label class="field-label" for="file-path">本地文件完整路径</label><input id="file-path" type="text" placeholder="C:\data\Spectrum Image.mat" autocomplete="off"><button type="submit" class="btn primary wide" id="import-path">读取此文件</button><div class="or-divider"><span>或</span></div><label class="upload-zone">↑<strong>选择 MAT / NPZ 文件</strong><small>支持 EELS 类对象 · 最大 2 GiB</small><input type="file" id="file-upload" accept=".mat,.npz"></label><p id="import-status" class="micro" aria-live="polite"></p></form></dialog>
+  <dialog id="import-dialog"><form id="import-form"><div class="dialog-head"><div><p class="eyebrow">LOAD SPECTRAL DATA</p><h2>导入光谱数据</h2></div><button type="button" class="icon-btn" id="close-import" aria-label="关闭导入窗口">×</button></div><p class="muted">读取本地路径，或从电脑中选择文件。</p><label class="field-label" for="file-path">本地文件完整路径</label><input id="file-path" type="text" placeholder="C:\data\Spectrum Image.mat" autocomplete="off"><button type="submit" class="btn primary wide" id="import-path">读取此文件</button><div class="or-divider"><span>或</span></div><label class="upload-zone">↑<strong>选择 MAT / NPZ / DM3 文件</strong><small>支持 EELS 类对象 · 最大 2 GiB</small><input type="file" id="file-upload" accept=".mat,.npz,.dm3"></label><p id="import-status" class="micro" aria-live="polite"></p></form></dialog>
 </body>
 </html>
