@@ -181,6 +181,15 @@ def _stage2(task):
     return i, out, os.getpid()
 
 
+def _reference_point(task):
+    from .tuning import fit_reference
+
+    index, offset, coord, settings, known_T_K, save_snapshot = task
+    point = fit_reference(_WORKER["energy"], _WORKER["cube"][offset], coord, settings,
+                          _WORKER["backend"], known_T_K, save_snapshot)
+    return index, point
+
+
 class ComputePool:
     """A job-scoped pool, with cancellation checked inside every objective."""
 
@@ -298,6 +307,9 @@ class ComputePool:
             for future in ready:
                 yield future.result()
             fill()
+
+    def reference_points(self, tasks):
+        return self._mapped(_reference_point, tasks)
 
     def refits(self, tasks):
         return self._mapped(_refit, tasks)

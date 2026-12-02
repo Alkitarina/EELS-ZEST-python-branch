@@ -357,3 +357,19 @@ test('heatmap renders exact block edges including horizontal partial-column boun
   h.run('S.dataset={id:"data"};S.preview={intensity:[[1,2],[3,4]]};S.job={dataset_id:"data",execution:{stripes:[{id:1},{id:2}],partition_boundaries:[[.5,1.5,1.5,1.5],[1.5,.5,1.5,1.5]]}};renderHeatmap()');
   assert.deepEqual(JSON.parse(JSON.stringify(db.plots.heatmap.layout.shapes)).map(({x0,y0,x1,y1})=>[x0,y0,x1,y1]),[[.5,1.5,1.5,1.5],[1.5,.5,1.5,1.5]]);
 });
+
+test('reference tuning keeps the CPU worker setting when switching to and from CUDA',()=>{
+  const h=harness({datasets:[],jobs:[]});
+  h.run(fs.readFileSync(path.join(__dirname,'../static/tuning.js'),'utf8'));
+  h.get('tune-workers').value='6';
+  h.run('S.config={...S.config,tuning_devices:["cpu","gpu"]}');
+  h.get('tune-device').value='gpu';
+  h.run('renderTuningDevice()');
+  assert.equal(h.get('tune-device').options[1].disabled,false);
+  assert.equal(h.get('tune-workers-label').hidden,true);
+  h.run('S.config.tuning_devices=["cpu"];renderTuningDevice()');
+  assert.equal(h.get('tune-device').options[1].disabled,true);
+  assert.equal(h.get('tune-device').value,'cpu');
+  assert.equal(h.get('tune-workers-label').hidden,false);
+  assert.equal(h.get('tune-workers').value,'6');
+});

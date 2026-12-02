@@ -3,7 +3,7 @@
 import csv
 import json
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +11,7 @@ from scipy.io import savemat
 from . import stage1, stage2
 from .backend import Backend, Cancelled
 from .numeric import EPS, clean_json
+from .parallel import ComputePool
 from .settings import defaults
 from .storage import save_json
 from .tuning_search import search
@@ -131,7 +132,55 @@ def valley(profile, truth):
     )
 
 
-def run(d, req, folder, cancel, progress):
+def fit_reference(energy, spectrum, coord, settings, backend, known_T_K, save_snapshot):
+    backend.check()
+    y, x = coord
+    try:
+        first = stage1.solve(energy, spectrum, settings, backend)
+        fit = stage2.promote(first, settings, backend)
+        outcome = valley(fit["stage2"]["temperature_profile"], known_T_K)
+        residual = float(fit["metrics"]["NRMSE"])
+        if not np.isfinite(residual) or residual < 0:
+            raise ValueError("无效 NRMSE")
+        snapshot = None
+        if save_snapshot:
+            snapshot = {
+                k: fit[k]
+                for k in (
+                    "ene_corrected",
+                    "raw_data",
+                    "zlp_only",
+                    "fitted_spectrum",
+                    "residual",
+                    "theta",
+                    "metrics",
+                )
+            }
+            snapshot.update(
+                fit_weights=fit["stage2"]["attention"].get(
+                    "data_weight_policy", {}
+                ),
+                stage1_weights=first["weights_used"],
+                raw_valley=fit["stage2"]["temperature_profile"],
+            )
+        return dict(
+            outcome,
+            y=y + 1,
+            x=x + 1,
+            NRMSE=residual,
+            reported_T_K=fit["T_fit"],
+            snapshot=snapshot,
+            status="ok",
+            zlp_region_policy=first.get("zlp_region_policy"),
+            temperature_profile=fit["stage2"]["temperature_profile"],
+        )
+    except Cancelled:
+        raise
+    except (ValueError, RuntimeError, KeyError, np.linalg.LinAlgError) as exc:
+        return dict(y=y + 1, x=x + 1, status="fit_failed", error=str(exc))
+
+
+def run(d, req, folder, cancel, progress, *, backend=None):
     s = defaults(req.settings)
     s.update(initial_theta=[], stage1_hierarchy_context={}, run_stage2=False)
     if s["web_model_version"] != "2.2.0":
@@ -155,76 +204,63 @@ def run(d, req, folder, cancel, progress):
         s["stage1_fixed_EM"] = []
     if not min(s["stage2_T_grid"]) <= req.known_T_K <= max(s["stage2_T_grid"]):
         raise ValueError("参考温度必须在扫描范围内")
-    workers = min(req.workers, max(len(train), len(held)))
+    if backend is None:
+        backend = Backend(getattr(req, "device", "cpu"), cancel)
+    backend.check()
+    workers = 1 if backend.device == "gpu" else min(req.workers, max(len(train), len(held)))
     records = []
     snapshots = {}
     best_loss = np.inf
     base_residual = None
     energy = d["energy"]
 
-    def point(coord, settings):
-        backend = Backend("cpu", cancel)
-        backend.check()
-        y, x = coord
-        try:
-            first = stage1.solve(energy, d["cube"][y, x], settings, backend)
-            fit = stage2.promote(first, settings, backend)
-            outcome = valley(fit["stage2"]["temperature_profile"], req.known_T_K)
-            residual = float(fit["metrics"]["NRMSE"])
-            if not np.isfinite(residual) or residual < 0:
-                raise ValueError("无效 NRMSE")
-            snapshot = None
-            if coord == train[0]:
-                snapshot = {
-                    k: fit[k]
-                    for k in (
-                        "ene_corrected",
-                        "raw_data",
-                        "zlp_only",
-                        "fitted_spectrum",
-                        "residual",
-                        "theta",
-                        "metrics",
-                    )
-                }
-                snapshot.update(
-                    fit_weights=fit["stage2"]["attention"].get(
-                        "data_weight_policy", {}
-                    ),
-                    stage1_weights=first["weights_used"],
-                    raw_valley=fit["stage2"]["temperature_profile"],
-                )
-            return dict(
-                outcome,
-                y=y + 1,
-                x=x + 1,
-                NRMSE=residual,
-                reported_T_K=fit["T_fit"],
-                snapshot=snapshot,
-                status="ok",
-                zlp_region_policy=first.get("zlp_region_policy"),
-                temperature_profile=fit["stage2"]["temperature_profile"],
-            )
-        except Cancelled:
-            raise
-        except (ValueError, RuntimeError, KeyError, np.linalg.LinAlgError) as exc:
-            return dict(y=y + 1, x=x + 1, status="fit_failed", error=str(exc))
-
     initial = np.array([s[k] for k in names], float)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    if workers > 1:
+        progress(0, req.max_evaluations, f"正在启动 {workers} 个参考谱工作进程")
+        selected = train + held
+        spectra = np.stack([d["cube"][coord] for coord in selected])
+        offsets = {coord: i for i, coord in enumerate(selected)}
+        pool_context = ComputePool(spectra, energy, workers, backend)
+    else:
+        pool_context = nullcontext(None)
 
-        def fit_points(coords, config):
-            return list(pool.map(lambda coord: point(coord, config), coords))
+    with pool_context as pool:
+
+        def fit_points(coords, config, label):
+            count = len(coords)
+            if not count:
+                return []
+
+            def notify(done):
+                progress(len(records), req.max_evaluations, f"{label} · 参考谱 {done}/{count}")
+
+            notify(0)
+            if pool is None:
+                points = []
+                for coord in coords:
+                    point = fit_reference(
+                        energy, d["cube"][coord], coord, config,
+                        backend, req.known_T_K, coord == train[0],
+                    )
+                    points.append(point)
+                    notify(len(points))
+                return points
+
+            tasks = (
+                (index, offsets[coord], coord, config, req.known_T_K, coord == train[0])
+                for index, coord in enumerate(coords)
+            )
+            points = [None] * count
+            for done, (index, point) in enumerate(pool.reference_points(tasks), start=1):
+                # Losses, baseline ratios and exports must keep the original sampling order.
+                points[index] = point
+                notify(done)
+            return points
 
         def evaluate(values, group):
             nonlocal base_residual, best_loss
-            progress(
-                len(records),
-                req.max_evaluations,
-                f"评估候选 {len(records) + 1} · {group}",
-            )
             config = dict(s, **dict(zip(names, values)))
-            points = fit_points(train, config)
+            points = fit_points(train, config, f"评估候选 {len(records) + 1} · {group}")
             failed = sum(p["status"] != "ok" for p in points)
             if not records:
                 base_residual = [p.get("NRMSE", np.nan) for p in points]
@@ -273,13 +309,18 @@ def run(d, req, folder, cancel, progress):
         )
         chosen = dict(s, **dict(zip(names, best)))
         progress(len(records), req.max_evaluations, "独立留出验证")
-        before, after = fit_points(held, s), fit_points(held, chosen)
+        before = fit_points(held, s, "留出验证 · 基线")
+        after = fit_points(held, chosen, "留出验证 · 最优策略")
+        backend.check()
     valid_errors = [p["error_K"] for p in after if p["status"] == "ok"]
     report = dict(
         schema="web-reference-tuning-v1",
         known_T_K=req.known_T_K,
         algorithm=req.algorithm,
         workers=workers,
+        device=backend.device,
+        worker_pids=pool.worker_pids if pool is not None else [],
+        gpu_operations=backend.gpu_operations,
         seed=req.seed,
         training_yx=train,
         heldout_yx=held,

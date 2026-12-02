@@ -220,6 +220,7 @@ function renderHardware(){
   $('device-gpu').textContent=h.gpu?`${h.gpu_name} · ${fmt(h.gpu_memory_bytes/1024**3,1)} GiB 显存 · CUDA 可用`:`${h.gpu_names?.join(' / ')||'GPU 型号未检出'} · CUDA 不可用`;
   $('device-gpu').title=h.gpu?'':h.gpu_error||'';
   $('hardware-status').textContent=(h.detected_at?`检测于 ${new Date(h.detected_at).toLocaleTimeString('zh-CN',{hour12:false})}`:'启动时检测')+(h.detection_warning?` · ${h.detection_warning}`:'');
+  if(typeof renderTuningDevice==='function') renderTuningDevice();
   $('backend').options[1].disabled=!h.gpu;
   if(!h.gpu&&$('backend').value==='gpu'){$('backend').value='cpu';$('backend').onchange?.();}
 }

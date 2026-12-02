@@ -4,16 +4,16 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light"><title>EELS-ZEST Parallel · 光谱工作台</title>
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=2.0.0">
+  <link rel="stylesheet" href="/static/style.css?v=2.1.0">
   <script defer src="/static/vendor/plotly.min.js"></script>
-  <script defer src="/static/png.js?v=2.0.0"></script>
-  <script defer src="/static/app.js?v=2.0.0"></script>
-  <script defer src="/static/tuning.js?v=2.0.0"></script>
+  <script defer src="/static/png.js?v=2.1.0"></script>
+  <script defer src="/static/app.js?v=2.1.0"></script>
+  <script defer src="/static/tuning.js?v=2.1.0"></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/" aria-label="EELS-ZEST 首页"><img src="/static/mark.svg" alt=""><span>EELS-ZEST<small>SPECTROSCOPY WORKBENCH</small></span></a>
-    <div class="top-right"><a class="btn secondary" id="analysis-tools" href="/static/analysis.html">光谱分析工具</a><span class="version">CPU 并行版 · 2.0.0</span><span id="connection" class="status"><i></i>连接中</span></div>
+    <div class="top-right"><a class="btn secondary" id="analysis-tools" href="/static/analysis.html">光谱分析工具</a><span class="version">CPU 并行版 · 2.1.0</span><span id="connection" class="status"><i></i>连接中</span></div>
   </header>
   <main>
     <div class="workflow-toolbar">
@@ -51,7 +51,8 @@
           <div class="form-row"><label>训练点<input type="number" id="tune-train" min="1" value="32"></label><label>留出点<input type="number" id="tune-heldout" min="0" value="8"></label></div>
           <label class="field-label">搜索算法<select id="tune-algorithm"><option value="grouped_sa">分组 + 联合模拟退火</option><option value="grouped_pso">分组 + 联合粒子群</option><option value="pso">联合粒子群</option><option value="hybrid">代理模型 + 粒子群 + 局部细化</option><option value="gp">局部高斯过程</option></select></label>
           <div class="form-row"><label>候选预算（含基线）<input type="number" id="tune-budget" min="1" max="2000" value="500"></label><label>残差比上限<input type="number" id="tune-ratio" min="1" step="any" value="2"></label></div>
-          <div class="form-row"><label>并行参考谱数<input type="number" id="tune-workers" min="1" max="61" value="8"></label><label>采样种子<input type="number" id="tune-seed" min="0" value="2206"></label></div>
+          <label class="field-label">调参计算后端<select id="tune-device"><option value="cpu">CPU · 多进程并行参考谱</option><option value="gpu" disabled>GPU · CUDA 混合计算（逐谱）</option></select></label>
+          <div class="form-row"><label id="tune-workers-label">CPU 并行参考谱数<input type="number" id="tune-workers" min="1" max="61" value="8"></label><label>采样种子<input type="number" id="tune-seed" min="0" value="2206"></label></div>
           <details><summary>完整配置与上游参数说明</summary><button type="button" class="btn secondary" id="inventory-open">读取当前配置</button><input type="search" id="inventory-filter" placeholder="筛选配置名称或类别"><div id="inventory-rows" style="max-height:300px;overflow:auto;overflow-wrap:anywhere"></div></details>
           <label class="field-label">参数筛选<input type="search" id="tune-filter" placeholder="参数名或分组"></label>
           <button type="button" class="text-btn" id="tune-load">按当前模型刷新参数目录</button>

@@ -87,14 +87,23 @@ function applyStrategy() {
   $('strategy-status').textContent='已应用到两个阶段。新任务按当前策略拟合。';
 }
 
+function renderTuningDevice() {
+  const device = $('tune-device');
+  const gpuAvailable = S.config?.tuning_devices?.includes('gpu');
+  device.options[1].disabled = !gpuAvailable;
+  if (!gpuAvailable) device.value = 'cpu';
+  $('tune-workers-label').hidden = device.value === 'gpu';
+}
+
 async function startTuning() {
   if(!S.dataset) throw new Error('请先导入参考谱或选择数据集');
   if(!catalogLoaded) await loadTuneCatalog();
   const parameters = [...$('tune-parameters').querySelectorAll('input:checked:not(:disabled)')].map(i=>i.value);
-  const req={dataset_id:S.dataset.id, parameters, settings:settings(),
+  const device = $('tune-device').value;
+  const req={dataset_id:S.dataset.id, device, parameters, settings:settings(),
     algorithm:$('tune-algorithm').value,known_T_K:Number($('known-t').value),
     training_points:Number($('tune-train').value),heldout_points:Number($('tune-heldout').value),
-    workers:Number($('tune-workers').value),seed:Number($('tune-seed').value),
+    workers:device==='gpu'?1:Number($('tune-workers').value),seed:Number($('tune-seed').value),
     residual_ratio:Number($('tune-ratio').value),max_evaluations:Number($('tune-budget').value)};
   if($('scope').value==='roi') req.roi=['roi-y0','roi-x0','roi-y1','roi-x1'].map(id=>Number($(id).value)-1);
   busy(true);
@@ -105,6 +114,7 @@ async function startTuning() {
 }
 
 function attachTuner() {
+  $('tune-device').onchange=renderTuningDevice;
   let inventory=[];
   function drawInventory(){
     const host=$('inventory-rows');host.replaceChildren();

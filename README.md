@@ -1,6 +1,6 @@
 # EELS-ZEST Web Parallel
 
-当前 Web Parallel 版本为 **2.0.0**，数值模型与分析工具以 [MATLAB v2.2.0 正式发布包](https://github.com/Iridium-191/EELS-ZEST/releases/tag/v2.2.0) 为基准。主工作台提供两阶段拟合、参考温度调参、分块并行与检查点恢复。页首的「光谱分析工具」提供数据处理、多峰拟合、RL 反卷积、声子源强度分解和旧结果互通。
+当前 Web Parallel 版本为 **2.1.0**，数值模型与分析工具以 [MATLAB v2.2.0 正式发布包](https://github.com/Iridium-191/EELS-ZEST/releases/tag/v2.2.0) 为基准。主工作台提供两阶段拟合、参考温度调参、分块并行与检查点恢复。页首的「光谱分析工具」提供数据处理、多峰拟合、RL 反卷积、声子源强度分解和旧结果互通。
 
 默认并行数取物理核心数与 8 的较小值。工作进程动态领取空间块。块内按蛇形遍历，优先采用刚完成的相邻像素，遇到空洞或失败时检查同块其他四邻像素。缺少有效种子时从头拟合，重试也从头初始化。串行按列优先遍历。空间聚类、模板与温度图汇总使用全图坐标。
 
@@ -19,6 +19,12 @@
 This project is a Python/Web rewrite and adaptation of selected workflows from [EELS-ZEST releases](https://github.com/Iridium-191/EELS-ZEST/releases), based on v2.2.0 by Ruilin Mao. It retains the upstream GPL-3.0-only license and attribution. It is an independent adaptation, not an official upstream release.
 
 公开仓库仅包含程序、配置默认值、测试与文档，不包含私人科研数据、参考光谱、运行结果、日志或本机环境。首次使用请按下文安装并导入自己有权使用的数据。
+
+## 同一批数据在不同加热电流下测温
+
+先用已知温度的室温谱图选定一套拟合参数，保存策略。室温图和各加热电流下的谱图都用这份策略跑两阶段拟合，再按实验记录的升温顺序比较同一区域的有效温度。具体的按钮、策略文件和结果检查方法见 [室温标定与跨温度复用](docs/MATLAB_V220.md#室温标定与跨温度复用)。
+
+参考调参默认通过 CPU 多进程并行拟合参考谱，候选内显示已完成谱数。配有 CUDA 的机器也可选择逐谱 GPU 混合计算。后端选择与基线测速见上述操作说明。
 
 ## 图片导出
 

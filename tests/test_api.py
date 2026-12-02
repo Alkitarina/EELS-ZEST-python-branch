@@ -193,7 +193,7 @@ def test_grid_api_validation_and_forwarding(client, monkeypatch):
 def test_release_version_consistent_across_api_and_page(client):
     from zest import __version__
 
-    assert __version__ == "2.0.0"
+    assert __version__ == "2.1.0"
     assert client.get("/api/health").json()["version"] == __version__
     assert client.get("/api/config").json()["version"] == __version__
     assert client.get("/openapi.json").json()["info"]["version"] == __version__

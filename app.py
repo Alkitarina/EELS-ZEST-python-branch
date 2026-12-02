@@ -84,7 +84,7 @@ class PreprocessRequest(BaseModel):
 
 class TuneRequest(BaseModel):
     dataset_id: str
-    device: Literal["cpu"] = "cpu"
+    device: Literal["cpu", "gpu"] = "cpu"
     known_T_K: float = Field(gt=0, allow_inf_nan=False)
     parameters: list[str] = Field(min_length=1, max_length=87)
     algorithm: Literal["grouped_sa","grouped_pso","pso","gp","hybrid"] = "grouped_sa"
@@ -411,7 +411,7 @@ def execute(job, request, dataset=None):
             if job["kind"] == "tune":
                 with timer.phase("tune"):
                     job["tuning_report"] = tuning.run(d,request,job_path(job),job["_cancel"].is_set,
-                        lambda done,total,msg: update_job(job,"tune",done,total,msg))
+                        lambda done,total,msg: update_job(job,"tune",done,total,msg), backend=b)
             elif job["kind"] == "analysis":
                 from zest import analysis
                 source = FitPixels(get_job(request.source_job_id)) if request.source_job_id else None
@@ -519,7 +519,8 @@ def execute(job, request, dataset=None):
     except Cancelled:
         job.update(
             status="cancelled",
-            message="任务已停止，已完成像素已保存",
+            message=("参考调参已停止，已完成候选的评估保存在任务目录"
+                     if job["kind"] == "tune" else "任务已停止，已完成像素已保存"),
             phase="cancelled",
         )
     except Exception as exc:
@@ -691,6 +692,7 @@ def config():
             defaults=defaults(),
             version=__version__,
             execution_modes=["stripes", "serial"],
+            tuning_devices=["cpu", "gpu"] if capabilities.get("gpu") else ["cpu"],
             parallel_workers=default_workers(capabilities.get("physical_cores") or capabilities.get("logical_cpus")),
             max_parallel_workers=MAX_WORKERS,
             logical_cpus=capabilities.get("logical_cpus", 1),

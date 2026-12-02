@@ -1,6 +1,7 @@
 """v2.2 MATLAB numerical fixture, reference search and persisted strategy workflow."""
 
 from pathlib import Path
+import json
 import time
 import zipfile
 from io import BytesIO
@@ -129,6 +130,14 @@ def test_tuning_api_export_reimport_and_apply(client, tmp_path):
     job = finish(client.post("/api/tune", json=req))
     report = job["tuning_report"]
     assert report["candidates"] == 2 and len(report["heldout_after"]) == 1
+    assert report["device"] == "cpu" and len(set(report["worker_pids"])) == 2
+    assert report["workers"] == 2 and report["gpu_operations"] == 0
+    assert any("参考谱" in event["message"] for event in job["events"])
+    expected_coords = [[y + 1, x + 1] for y, x in report["training_yx"]]
+    with zipfile.ZipFile(BytesIO(client.get("/api/jobs/" + job["id"] + "/download").content)) as archive:
+        for line in archive.read("candidates.jsonl").splitlines():
+            points = json.loads(line)["points"]
+            assert [[p["y"], p["x"]] for p in points] == expected_coords
     assert not set(map(tuple, report["training_yx"])) & set(
         map(tuple, report["heldout_yx"])
     )
@@ -222,3 +231,61 @@ def test_resumed_initial_pixels_keep_the_warm_chain(mode, reference, tmp_path):
         )
     if mode == "stripes":
         assert recovered["results"][0]["execution"]["resumed"]
+
+
+def test_reference_tuning_gpu_selection(client, tmp_path):
+    gpu_available = "gpu" in client.get("/api/config").json()["tuning_devices"]
+    energy = np.arange(-100., 102., 2.)
+    signal = 50000 / (1 + (energy / 4) ** 2) ** 1.8 + 15
+    signal += 65 * np.exp(-((energy - 40) / 6) ** 2) + 16 * np.exp(-((energy + 40) / 6) ** 2)
+    path = tmp_path / "gpu-reference.npz"
+    np.savez(path, ene=energy, data=signal[None, None, :])
+    uid = client.post("/api/import", json={"path": str(path)}).json()["id"]
+    request = dict(dataset_id=uid, device="gpu", workers=4, training_points=1,
+                   heldout_points=0, known_T_K=300., max_evaluations=1,
+                   parameters=["stage2_attention_weight_strength"],
+                   settings=dict(stage1_fixed_EM=[24, 40, 56, 72],
+                                 stage2_T_grid=[100, 200, 300, 400, 500],
+                                 stage2_temperature_refine_enabled=False))
+    response = client.post("/api/tune", json=request)
+    if not gpu_available:
+        assert response.status_code == 400
+        return
+    assert response.status_code == 200, response.text
+    job = response.json()
+    end = time.monotonic() + 120
+    while job["status"] in ("queued", "running") and time.monotonic() < end:
+        time.sleep(0.1)
+        job = client.get("/api/jobs/" + job["id"]).json()
+    assert job["status"] == "completed", job.get("error")
+    report = job["tuning_report"]
+    assert report["workers"] == 1 and report["worker_pids"] == []
+    assert report["device"] == "gpu" and report["gpu_operations"] > 0
+
+
+def test_reference_pool_cancellation_during_candidate(tmp_path):
+    from threading import Event
+    from types import SimpleNamespace
+    from zest.backend import Cancelled
+
+    energy = np.arange(-100., 102., 2.)
+    signal = 1000 / (1 + (energy / 6) ** 2) + 8
+    data = dict(info={}, cube=np.tile(signal, (1, 12, 1)), energy=energy)
+    request = SimpleNamespace(device="cpu", workers=2, training_points=12, heldout_points=0,
+                              seed=123, roi=None, known_T_K=300., max_evaluations=1,
+                              algorithm="gp", swarm_size=4, search_radius=.1,
+                              annealing_temperature=.1, residual_ratio=2,
+                              parameters=["stage2_attention_weight_strength"],
+                              settings=dict(stage1_fixed_EM=[20, 40, 60],
+                                            stage2_T_grid=[200, 300, 400],
+                                            stage2_temperature_refine_enabled=False))
+    stop = Event()
+    def on_progress(done, total, message):
+        if "参考谱 1/12" in message:
+            stop.set()
+
+    with pytest.raises(Cancelled):
+        tuning.run(data, request, tmp_path, stop.is_set, on_progress)
+    assert stop.is_set()
+    assert not (tmp_path / "candidates.jsonl").exists()
+    assert not (tmp_path / "strategy.json").exists()
